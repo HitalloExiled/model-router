@@ -634,6 +634,9 @@ public sealed class BackendManager : IAsyncDisposable
         {
             _profile = prof;
             _profileMmproj = args.Contains("mmproj");
+            // Adoption happens at startup: without this the idle watcher sees a
+            // last use from 1970 and unloads the fresh backend 30 s later.
+            _lastUsed = DateTime.UtcNow;
         }
         finally
         {

@@ -138,15 +138,24 @@ public sealed class BackendManager : IAsyncDisposable
     public async Task<List<string>> GetBackendContainersAsync()
     {
         var (rc, stdout) = await RunAsync(new[]
-        { "docker", "ps", "--format", "{{.ID}} {{.Image}}" }, 60);
+        { "docker", "ps", "--format", "{{.ID}}" }, 60);
         if (rc != 0) return new();
+        var ids = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+        if (ids.Count == 0) return ids;
+        // `docker ps` prints the un-pinned image (repo:tag), so an image pinned
+        // by digest never matches there. `.Config.Image` is exactly what the
+        // container was started with, digest included.
+        var inspect = new List<string> { "docker", "inspect", "--format", "{{.Config.Image}}" };
+        inspect.AddRange(ids);
+        var (irc, images) = await RunAsync(inspect.ToArray(), 60);
+        if (irc != 0) return new();
+        var lanes = images.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).ToList();
         var found = new List<string>();
-        foreach (var line in stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length >= 2 && BackendImages.Contains(parts[1]))
-                found.Add(parts[0]);
-        }
+        for (int i = 0; i < ids.Count && i < lanes.Count; i++)
+            if (BackendImages.Contains(lanes[i]))
+                found.Add(ids[i]);
         return found;
     }
 
@@ -318,7 +327,9 @@ public sealed class BackendManager : IAsyncDisposable
         if (existing || _profile is not null)
             await DoStopBackendAsync();
 
-        // Wait for the port to actually free (teardown races).
+        // Wait for the port to actually free (teardown races). If it never
+        // frees, do NOT start a second container: health would answer from the
+        // old backend and the router would label it with the wrong profile.
         var t0 = DateTime.UtcNow;
         while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(120))
         {
@@ -326,6 +337,11 @@ public sealed class BackendManager : IAsyncDisposable
                 await Task.Delay(2000);
             else
                 break;
+        }
+        if (await IsBackendHealthyAsync())
+        {
+            Log($"backend port still in use after 120s; refusing to start {profile}");
+            return false;
         }
         return await DoStartBackendAsync(profile, wantMmproj);
     }

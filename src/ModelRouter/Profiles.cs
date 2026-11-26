@@ -27,6 +27,7 @@ public static class Profiles
         {
             ["bonsai-max"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-duo256"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-duo200"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-trio256"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-trio200"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-duo128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
@@ -42,7 +43,8 @@ public static class Profiles
          "gguf-quad", "gguf-vision", "gguf-single200"];
 
     public static readonly IReadOnlyCollection<string> BonsaiAll =
-        ["bonsai-max", "bonsai-duo256", "bonsai-trio256", "bonsai-trio200",
+        ["bonsai-max", "bonsai-duo256", "bonsai-duo200", "bonsai-trio256",
+         "bonsai-trio200",
          "bonsai-duo128", "bonsai-quad128", "bonsai-penta128", "bonsai-hexa128",
          "bonsai-octo64", "bonsai-vision"];
 
@@ -65,6 +67,7 @@ public static class Profiles
         ["gguf-duo"] = 98304, ["gguf-duo128"] = 131072, ["gguf-quad"] = 65536,
         ["gguf-vision"] = 65536, ["gguf-single200"] = 204800,
         ["bonsai-max"] = 262144, ["bonsai-duo256"] = 262144,
+        ["bonsai-duo200"] = 204800,
         ["bonsai-trio256"] = 262144, ["bonsai-trio200"] = 204800,
         ["bonsai-duo128"] = 131072, ["bonsai-quad128"] = 131072,
         ["bonsai-penta128"] = 131072, ["bonsai-hexa128"] = 131072,
@@ -77,7 +80,8 @@ public static class Profiles
         ["gguf-speed"] = 1, ["gguf-range"] = 1, ["gguf-max"] = 1,
         ["gguf-duo"] = 2, ["gguf-duo128"] = 2, ["gguf-quad"] = 4,
         ["gguf-vision"] = 1, ["gguf-single200"] = 1,
-        ["bonsai-max"] = 1, ["bonsai-duo256"] = 2, ["bonsai-trio256"] = 3,
+        ["bonsai-max"] = 1, ["bonsai-duo256"] = 2, ["bonsai-duo200"] = 2,
+        ["bonsai-trio256"] = 3,
         ["bonsai-trio200"] = 3, ["bonsai-duo128"] = 2, ["bonsai-quad128"] = 4,
         ["bonsai-penta128"] = 5, ["bonsai-hexa128"] = 6, ["bonsai-octo64"] = 8,
         ["bonsai-vision"] = 1,
@@ -85,15 +89,18 @@ public static class Profiles
 
     // Measured decode throughput (tok/s). Speed dominates write/edit, so reuse
     // prefers a resident tier unless the requested one is materially faster.
+    // Bonsai 2.5 numbers are the deployed MTP state (see the stack README):
+    // decoding with MTP runs ~20-35% faster than the same tier without it.
     public static readonly IReadOnlyDictionary<string, int> Speed = new Dictionary<string, int>
     {
         ["gguf-speed"] = 65, ["gguf-single200"] = 65,
         ["gguf-range"] = 33, ["gguf-max"] = 33, ["gguf-duo"] = 33,
         ["gguf-duo128"] = 33, ["gguf-quad"] = 33, ["gguf-vision"] = 33,
-        ["bonsai-max"] = 81, ["bonsai-duo256"] = 66, ["bonsai-trio256"] = 66,
-        ["bonsai-trio200"] = 66, ["bonsai-duo128"] = 66, ["bonsai-quad128"] = 66,
-        ["bonsai-penta128"] = 66, ["bonsai-hexa128"] = 66, ["bonsai-octo64"] = 66,
-        ["bonsai-vision"] = 66,
+        ["bonsai-max"] = 138, ["bonsai-duo256"] = 123, ["bonsai-duo200"] = 130,
+        ["bonsai-trio256"] = 102, ["bonsai-trio200"] = 101,
+        ["bonsai-duo128"] = 126, ["bonsai-quad128"] = 130,
+        ["bonsai-penta128"] = 104, ["bonsai-hexa128"] = 104,
+        ["bonsai-octo64"] = 104, ["bonsai-vision"] = 135,
     };
 
     // A switch costs a boot and, across weights groups, a full re-prefill;

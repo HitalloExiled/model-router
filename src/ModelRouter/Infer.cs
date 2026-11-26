@@ -41,7 +41,9 @@ public static class Infer
                     ? "bonsai-trio200" : "bonsai-trio256";
             if (args.Contains("--parallel 2"))
                 return args.Contains("-c 524288") || args.Contains("--ctx-size 524288")
-                    ? "bonsai-duo256" : "bonsai-duo128";
+                    ? "bonsai-duo256"
+                    : args.Contains("-c 409600") || args.Contains("--ctx-size 409600")
+                        ? "bonsai-duo200" : "bonsai-duo128";
             if (args.Contains("mmproj"))
                 return "bonsai-vision";
             return "bonsai-max";

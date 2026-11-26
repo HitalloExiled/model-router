@@ -13,6 +13,8 @@ public class ModelParserTests
     [InlineData("qwen3.8-gguf-quad", "gguf-quad", null)]
     [InlineData("bonsai-2.5-27b-max", "bonsai-max", null)]
     [InlineData("bonsai-2.5-27b-duo256", "bonsai-duo256", null)]
+    [InlineData("bonsai-2.5-27b-duo200", "bonsai-duo200", null)]
+    [InlineData("bonsai-2.5-27b-duo200-high", "bonsai-duo200", "high")]
     [InlineData("bonsai-2.5-27b-trio256-medium", "bonsai-trio256", "medium")]
     [InlineData("bonsai-2.5-27b-trio200-low", "bonsai-trio200", "low")]
     [InlineData("bonsai-2.5-27b-quad128-low", "bonsai-quad128", "low")]

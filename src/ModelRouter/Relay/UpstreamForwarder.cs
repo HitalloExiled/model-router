@@ -10,9 +10,10 @@ public sealed class UpstreamForwarder
 
     public async Task ForwardAsync(HttpContext ctx, string method, string path, byte[]? body, bool retryable)
     {
+        var ct = ctx.RequestAborted;
         for (int attempt = 0; attempt <= RouterDefaults.MaxRetries; attempt++)
         {
-            var req = new HttpRequestMessage(new HttpMethod(method), path);
+            using var req = new HttpRequestMessage(new HttpMethod(method), path);
             foreach (var header in ctx.Request.Headers)
             {
                 if (HeaderPolicy.IsSkipped(header.Key)) continue;
@@ -36,7 +37,12 @@ public sealed class UpstreamForwarder
             HttpResponseMessage? resp;
             try
             {
-                resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+                resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // Client went away while waiting for the first byte.
+                return;
             }
             catch (Exception ex)
             {
@@ -47,25 +53,28 @@ public sealed class UpstreamForwarder
                 return;
             }
 
-            if ((int)resp.StatusCode == 200)
+            using (resp)
             {
-                await ResponseStreamer.CopyAsync(ctx, resp);
+                if ((int)resp.StatusCode == 200)
+                {
+                    await ResponseStreamer.CopyAsync(ctx, resp, ct);
+                    return;
+                }
+
+                byte[] errBody = await ResponseStreamer.ReadUpToAsync(resp.Content, 65536, ct);
+                if (RetryPolicy.IsRetryable((int)resp.StatusCode, errBody, retryable, attempt))
+                {
+                    await Task.Delay(RetryPolicy.Wait(attempt), ct);
+                    continue;
+                }
+
+                string ctype = resp.Headers.TryGetValues("Content-Type", out var ctv) ? ctv.First() : "application/octet-stream";
+                ctx.Response.StatusCode = (int)resp.StatusCode;
+                ctx.Response.ContentType = ctype;
+                ctx.Response.Headers["Content-Length"] = errBody.Length.ToString();
+                await ctx.Response.Body.WriteAsync(errBody, 0, errBody.Length, ct);
                 return;
             }
-
-            byte[] errBody = await ResponseStreamer.ReadUpToAsync(resp.Content, 65536);
-            if (RetryPolicy.IsRetryable((int)resp.StatusCode, errBody, retryable, attempt))
-            {
-                await Task.Delay(RetryPolicy.Wait(attempt));
-                continue;
-            }
-
-            string ctype = resp.Headers.TryGetValues("Content-Type", out var ct) ? ct.First() : "application/octet-stream";
-            ctx.Response.StatusCode = (int)resp.StatusCode;
-            ctx.Response.ContentType = ctype;
-            ctx.Response.Headers["Content-Length"] = errBody.Length.ToString();
-            await ctx.Response.Body.WriteAsync(errBody, 0, errBody.Length);
-            return;
         }
 
         ctx.Response.StatusCode = 502;

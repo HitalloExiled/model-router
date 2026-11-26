@@ -31,6 +31,17 @@ public class GateTests
         Assert.Equal(Gate.PromptPrefixKey(p2), Gate.PromptPrefixKey(p3));
         Assert.Null(Gate.PromptPrefixKey(JsonNode.Parse("{\"messages\":[]}")));
     }
+    [Fact] public void BodyHashStable()
+    {
+        var a = System.Text.Encoding.UTF8.GetBytes("{\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}");
+        var b = System.Text.Encoding.UTF8.GetBytes("{\"messages\":[{\"role\":\"user\",\"content\":\"y\"}]}");
+        Assert.Equal(10, Gate.BodyHash(a).Length);
+        Assert.Equal(Gate.BodyHash(a), Gate.BodyHash(a));
+        Assert.NotEqual(Gate.BodyHash(a), Gate.BodyHash(b));
+        Assert.Equal("-", Gate.Short(null));
+        Assert.Equal("abc", Gate.Short("abc"));
+        Assert.Equal("abcdefghij", Gate.Short("abcdefghijklmno"));
+    }
     [Fact] public void HotAfterRemember()
     {
         PrefixCache.Clear();

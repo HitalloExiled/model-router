@@ -89,6 +89,13 @@ public static class Gate
         return null;
     }
 
+    // ---- request fingerprint (diagnostics) ----
+    public static string BodyHash(byte[] body)
+        => Convert.ToHexString(SHA1.HashData(body)).ToLowerInvariant()[..10];
+
+    public static string Short(string? hash)
+        => hash is null ? "-" : hash[..Math.Min(10, hash.Length)];
+
     // ---- canonical JSON (sorted keys, compact separators) ----
     private static string Canonical(JsonNode? node)
     {

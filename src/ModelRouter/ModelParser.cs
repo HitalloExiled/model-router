@@ -42,6 +42,8 @@ public sealed class ModelParser
             }
             return new Result("bonsai-max", effort);
         }
+        if (rest.Contains("flashnext"))
+            return new Result(Profiles.FlashNext, effort);
         if (rest.Contains("gguf-vision"))
             return new Result("gguf-vision", effort);
         if (rest.Contains("gguf-speed"))

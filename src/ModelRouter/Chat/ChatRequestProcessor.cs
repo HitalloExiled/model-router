@@ -33,7 +33,7 @@ public sealed class ChatRequestProcessor
             var norm = Effort.Normalize(path, body, route, reused);
             forwardBody = norm.NewBody;
             wantMmproj = route.WantMmproj || norm.WantMmproj;
-            if (needVision && Profiles.LlamaAll.Contains(profile))
+            if (needVision && Profiles.VisionCapable.Contains(profile))
                 wantMmproj = true;
         }
         catch

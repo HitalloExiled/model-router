@@ -14,8 +14,8 @@ public static class Routing
     {
         if (current is not null && Profiles.Windows.TryGetValue(current, out var window))
         {
-            // Every GGUF/Bonsai backend carries mmproj: media never forces a
-            // switch off them.
+            // Media never forces a switch off a backend that can carry the
+            // encoder. Flash-Next cannot, so an image request there re-routes.
             if (needVision && !Profiles.VisionCapable.Contains(current))
                 return wanted;
             if (Profiles.Family(current) != Profiles.Family(wanted))
@@ -50,9 +50,9 @@ public static class Routing
     public static bool SameBackend(string? curName, bool curMmproj, string profile, bool wantMmproj)
         => curName == profile && (curMmproj || !wantMmproj);
 
-    // Returns (profile, suffix_effort, want_mmproj, notes). Media on any
-    // GGUF/Bonsai tier wants mmproj on that SAME tier (lazy upgrade), never a
-    // tier switch: every backend here can carry the encoder.
+    // Returns (profile, suffix_effort, want_mmproj, notes). Media on a
+    // vision-capable tier wants mmproj on that SAME tier (lazy upgrade), never a
+    // tier switch: those backends carry the encoder. Flash-Next has none.
     public static RouteRequest For(JsonNode? root)
     {
         string model = root is JsonObject o && o["model"] is JsonValue v
@@ -60,7 +60,7 @@ public static class Routing
         var mp = ModelParser.Parse(model);
         var notes = new List<string>();
         bool wantMmproj = mp.Profile is "gguf-vision" or "bonsai-vision";
-        if (Media.Has(root) && Profiles.LlamaAll.Contains(mp.Profile))
+        if (Media.Has(root) && Profiles.VisionCapable.Contains(mp.Profile))
         {
             wantMmproj = true;
             notes.Add("media wants mmproj");

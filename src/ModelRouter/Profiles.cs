@@ -25,16 +25,16 @@ public static class Profiles
     public static readonly IReadOnlyDictionary<string, string> BonsaiFiles =
         new Dictionary<string, string>
         {
-            ["bonsai-max"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-duo256"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-trio256"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-trio200"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-duo128"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-quad128"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-penta128"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-hexa128"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-octo64"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
-            ["bonsai-vision"] = "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
+            ["bonsai-max"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-duo256"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-trio256"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-trio200"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-duo128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-quad128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-penta128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-hexa128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-octo64"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-vision"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
         };
 
     public static readonly IReadOnlyCollection<string> GgufAll =

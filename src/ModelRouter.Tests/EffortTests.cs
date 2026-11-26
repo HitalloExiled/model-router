@@ -33,7 +33,7 @@ public class EffortTests
     }
     [Fact] public void NormalizeBonsaiToolFloor()
     {
-        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
+        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal(16384, (int)decoded["reasoning_budget_tokens"]!);

@@ -34,7 +34,7 @@ public sealed class ModelParser
         if (rest.Contains("bonsai"))
         {
             // Match the tier word, not the full id: the catalog uses
-            // bonsai-2-27b-<tier>.
+            // bonsai-2.5-27b-<tier>.
             foreach (var tier in bonsaiTiers)
             {
                 if (rest.Contains(tier))

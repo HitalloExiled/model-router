@@ -10,7 +10,7 @@ set -euo pipefail
 
 router="${MODEL_ROUTER_URL:-http://127.0.0.1:18089/v1}"
 first="qwen3.8-gguf-range"
-second="bonsai-2-27b-quad128"
+second="bonsai-2.5-27b-quad128"
 
 while (( $# )); do
   case "$1" in

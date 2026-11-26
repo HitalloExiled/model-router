@@ -10,7 +10,7 @@
 #   scripts/download-models.sh [gguf|bonsai|all]
 #
 #   gguf          IQ3_S base + MTP + mmproj      (~24 GB)
-#   bonsai        Bonsai 2 27B PTQ1_0 + mmproj   (~6.2 GB, ternary)
+#   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj (~6.9 GB, ternary)
 #   all           gguf + bonsai (default)
 #
 # Disk needed for `all`: ~31 GB.
@@ -78,13 +78,15 @@ get_gguf() {
 }
 
 get_bonsai() {
-  local repo="https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main"
-  fetch "$repo/Ternary-Bonsai-2-27B-PTQ1_0.gguf" \
-    "$bonsai_dir/Ternary-Bonsai-2-27B-PTQ1_0.gguf" \
-    "Bonsai 2 27B ternary PTQ1_0 (~5.95 GB)"
-  fetch "$repo/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf" \
-    "$bonsai_dir/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf" \
-    "Bonsai 2 27B mmproj Q8_0 (~0.63 GB)"
+  # 2.5 ships the MTP head inside the PTQ1_0 pack (blk.64.nextn), so there is
+  # no separate draft file to fetch.
+  local repo="https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main"
+  fetch "$repo/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf" \
+    "$bonsai_dir/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf" \
+    "Bonsai 2.5 27B ternary PTQ1_0 + MTP head (~5.80 GiB)"
+  fetch "$repo/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf" \
+    "$bonsai_dir/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf" \
+    "Bonsai 2.5 27B mmproj Q8_0 (~0.59 GiB)"
 }
 
 what="${1:-all}"

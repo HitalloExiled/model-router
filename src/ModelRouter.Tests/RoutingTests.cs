@@ -28,16 +28,4 @@ public class RoutingTests
     [Fact] public void SameBackendNeedsMmproj() => Assert.False(Routing.SameBackend("bonsai-max", false, "bonsai-max", true));
     [Fact] public void ReuseKeepsFasterResident() => Assert.Equal("gguf-single200", Routing.EffectiveProfile("gguf-range", "gguf-single200", 1000, false));
     [Fact] public void ReuseSwitchesToFasterTier() => Assert.Equal("gguf-single200", Routing.EffectiveProfile("gguf-single200", "gguf-range", 1000, false));
-
-    // Flash-Next is opt-in: normal traffic never lands on it and an explicit
-    // request never gets the resident 27B instead, even though it is slower.
-    [Fact] public void FlashNextNotReusedForGguf() => Assert.Equal("gguf-range", Routing.EffectiveProfile("gguf-range", "gguf-flashnext", 1000, false));
-    [Fact] public void ExplicitFlashNextNotSwappedForGguf() => Assert.Equal("gguf-flashnext", Routing.EffectiveProfile("gguf-flashnext", "gguf-range", 1000, false));
-    [Fact] public void ExplicitFlashNextBeatsResidentFlashNext() => Assert.Equal("gguf-flashnext", Routing.EffectiveProfile("gguf-flashnext", "gguf-flashnext", 1000, false));
-    [Fact] public void MediaOnFlashNextWantsNoEncoder()
-    {
-        var r = Routing.For(JsonNode.Parse("{\"model\":\"qwen3.8-gguf-flashnext\",\"messages\":[{\"content\":[{\"type\":\"image_url\"}]}]}"));
-        Assert.Equal("gguf-flashnext", r.Profile);
-        Assert.False(r.WantMmproj);
-    }
 }

@@ -6,10 +6,6 @@ namespace ModelRouter;
 
 public static class Profiles
 {
-    // Opt-in Qwen4 preview. Own family so routing never swaps it for the
-    // resident 27B (nor the other way round).
-    public const string FlashNext = "gguf-flashnext";
-
     // Weights file per tier. GGUF and Bonsai are the only families: NInfer was
     // dropped from main, so an unknown model falls back to the general-purpose
     // Qwen tier (gguf-range).
@@ -24,9 +20,6 @@ public static class Profiles
             ["gguf-quad"] = "Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf",
             ["gguf-vision"] = "Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf",
             ["gguf-single200"] = "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf",
-            // Qwen4 preview: first of three shards; llama.cpp resolves the
-            // siblings from the same dir.
-            ["gguf-flashnext"] = "Qwen3.8-Flash-Next-UD-IQ1_S-00001-of-00003.gguf",
         };
 
     public static readonly IReadOnlyDictionary<string, string> BonsaiFiles =
@@ -46,7 +39,7 @@ public static class Profiles
 
     public static readonly IReadOnlyCollection<string> GgufAll =
         ["gguf-speed", "gguf-range", "gguf-max", "gguf-duo", "gguf-duo128",
-         "gguf-quad", "gguf-vision", "gguf-single200", FlashNext];
+         "gguf-quad", "gguf-vision", "gguf-single200"];
 
     public static readonly IReadOnlyCollection<string> BonsaiAll =
         ["bonsai-max", "bonsai-duo256", "bonsai-trio256", "bonsai-trio200",
@@ -56,8 +49,7 @@ public static class Profiles
     // Everything served by a llama.cpp-family image: budgets apply here.
     public static readonly IReadOnlyCollection<string> LlamaAll;
 
-    // Tiers that can carry a vision encoder. Flash-Next ships no mmproj, so a
-    // media request must not upgrade it (it would load the 27B encoder).
+    // Tiers that can carry a vision encoder (all of them ship or can load one).
     public static readonly IReadOnlyCollection<string> VisionCapable;
 
     // Full set of known profiles (GGUF + Bonsai), mirrors python PROFILES.
@@ -72,7 +64,6 @@ public static class Profiles
         ["gguf-speed"] = 65536, ["gguf-range"] = 98304, ["gguf-max"] = 262144,
         ["gguf-duo"] = 98304, ["gguf-duo128"] = 131072, ["gguf-quad"] = 65536,
         ["gguf-vision"] = 65536, ["gguf-single200"] = 204800,
-        [FlashNext] = 204800,
         ["bonsai-max"] = 262144, ["bonsai-duo256"] = 262144,
         ["bonsai-trio256"] = 262144, ["bonsai-trio200"] = 204800,
         ["bonsai-duo128"] = 131072, ["bonsai-quad128"] = 131072,
@@ -86,7 +77,6 @@ public static class Profiles
         ["gguf-speed"] = 1, ["gguf-range"] = 1, ["gguf-max"] = 1,
         ["gguf-duo"] = 2, ["gguf-duo128"] = 2, ["gguf-quad"] = 4,
         ["gguf-vision"] = 1, ["gguf-single200"] = 1,
-        [FlashNext] = 1,
         ["bonsai-max"] = 1, ["bonsai-duo256"] = 2, ["bonsai-trio256"] = 3,
         ["bonsai-trio200"] = 3, ["bonsai-duo128"] = 2, ["bonsai-quad128"] = 4,
         ["bonsai-penta128"] = 5, ["bonsai-hexa128"] = 6, ["bonsai-octo64"] = 8,
@@ -100,9 +90,6 @@ public static class Profiles
         ["gguf-speed"] = 65, ["gguf-single200"] = 65,
         ["gguf-range"] = 33, ["gguf-max"] = 33, ["gguf-duo"] = 33,
         ["gguf-duo128"] = 33, ["gguf-quad"] = 33, ["gguf-vision"] = 33,
-        // Measured 2026-11-26 at the shipping 200K/MTP config: 62-70 t/s
-        // (89-91 only at 32K ctx with a 10 GiB expert cache).
-        [FlashNext] = 65,
         ["bonsai-max"] = 81, ["bonsai-duo256"] = 66, ["bonsai-trio256"] = 66,
         ["bonsai-trio200"] = 66, ["bonsai-duo128"] = 66, ["bonsai-quad128"] = 66,
         ["bonsai-penta128"] = 66, ["bonsai-hexa128"] = 66, ["bonsai-octo64"] = 66,
@@ -114,11 +101,8 @@ public static class Profiles
     public const double SPEED_SWITCH_RATIO = 1.25;
     public const double SPEED_SWITCH_CROSS = 1.5;
 
-    // family == python family(): returns "bonsai" | "gguf" | "flashnext" | null.
-    // flashnext is its own family: the tier is opt-in, so EffectiveProfile must
-    // never reuse it for 27B traffic or serve 27B weights for a flashnext ask.
+    // family == python family(): returns "bonsai" | "gguf" | null.
     public static string? Family(string profile) =>
-        profile == FlashNext ? "flashnext" :
         BonsaiAll.Contains(profile) ? "bonsai" :
         GgufAll.Contains(profile) ? "gguf" : null;
 
@@ -140,7 +124,7 @@ public static class Profiles
         Group = ProfilesSetFor(ProfilesSetSource());
         var all = new HashSet<string>(GgufAll).Union(BonsaiAll);
         LlamaAll = all.ToImmutableArray();
-        VisionCapable = all.Where(p => p != FlashNext).ToImmutableArray();
+        VisionCapable = all.ToImmutableArray();
         ProfilesSet = all.ToImmutableArray();
     }
 

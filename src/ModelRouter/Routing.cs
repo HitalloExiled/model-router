@@ -15,7 +15,7 @@ public static class Routing
         if (current is not null && Profiles.Windows.TryGetValue(current, out var window))
         {
             // Media never forces a switch off a backend that can carry the
-            // encoder. Flash-Next cannot, so an image request there re-routes.
+            // encoder.
             if (needVision && !Profiles.VisionCapable.Contains(current))
                 return wanted;
             if (Profiles.Family(current) != Profiles.Family(wanted))
@@ -52,7 +52,7 @@ public static class Routing
 
     // Returns (profile, suffix_effort, want_mmproj, notes). Media on a
     // vision-capable tier wants mmproj on that SAME tier (lazy upgrade), never a
-    // tier switch: those backends carry the encoder. Flash-Next has none.
+    // tier switch: those backends carry the encoder.
     public static RouteRequest For(JsonNode? root)
     {
         string model = root is JsonObject o && o["model"] is JsonValue v

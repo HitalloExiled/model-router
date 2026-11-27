@@ -8,9 +8,6 @@ public sealed record ChatPlan(string? Profile, bool WantMmproj, byte[] Body);
 
 public sealed class ChatRequestProcessor
 {
-    private readonly BackendManager _backend;
-    public ChatRequestProcessor(BackendManager backend) => _backend = backend;
-
     public async Task<ChatPlan> ProcessAsync(string path, HttpRequest request)
     {
         byte[] body;
@@ -25,12 +22,8 @@ public sealed class ChatRequestProcessor
             JsonNode? decoded = JsonNode.Parse(body.Length > 0 ? Encoding.UTF8.GetString(body) : "{}");
             var route = Routing.For(decoded);
             bool needVision = Media.Has(decoded);
-            double est = body.Length > 0 ? (double)body.Length / 3.5 : 0.0;
-            string requested = route.Profile;
-            string? current = _backend.Profile;
-            string reused = Routing.EffectiveProfile(requested, current, est, needVision);
-            profile = reused;
-            var norm = Effort.Normalize(path, body, route, reused);
+            profile = route.Profile;
+            var norm = Effort.Normalize(path, body, route, profile);
             forwardBody = norm.NewBody;
             wantMmproj = route.WantMmproj || norm.WantMmproj;
             if (needVision && Profiles.VisionCapable.Contains(profile))

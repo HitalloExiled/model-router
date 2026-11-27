@@ -38,13 +38,18 @@ public sealed class RelayService
                 + $"bytes={body.Length} msgs={msgs} est={(int)(body.Length / 3.5)} "
                 + $"profile={profile ?? "-"} model={model}");
         }
-        if (!await _backend.BeginAsync(profile, wantMmproj))
+        var begin = await _backend.BeginAsync(profile, wantMmproj);
+        if (begin != BeginStatus.Ok)
         {
             string pj = profile is null ? "null" : $"\"{profile}\"";
-            ctx.Response.StatusCode = 502;
+            int code = begin == BeginStatus.Busy ? 503 : 502;
+            ctx.Response.StatusCode = code;
+            if (begin == BeginStatus.Busy) ctx.Response.Headers.RetryAfter = "30";
             ctx.Response.ContentType = "application/json";
-            await ctx.Response.WriteAsync($"{{\"error\": \"backend profile {pj} failed to start\"}}");
-            Log($"[req {rid}] done status=502 dur={clock.Elapsed.TotalSeconds:F1}s");
+            await ctx.Response.WriteAsync(begin == BeginStatus.Busy
+                ? "{\"error\": \"backend busy: the running tier is still serving\"}"
+                : $"{{\"error\": \"backend profile {pj} failed to start\"}}");
+            Log($"[req {rid}] done status={code} dur={clock.Elapsed.TotalSeconds:F1}s");
             return;
         }
         try

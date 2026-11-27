@@ -26,6 +26,4 @@ public class RoutingTests
     }
     [Fact] public void SameBackendStickyEncoder() => Assert.True(Routing.SameBackend("bonsai-max", true, "bonsai-max", false));
     [Fact] public void SameBackendNeedsMmproj() => Assert.False(Routing.SameBackend("bonsai-max", false, "bonsai-max", true));
-    [Fact] public void ReuseKeepsFasterResident() => Assert.Equal("gguf-single200", Routing.EffectiveProfile("gguf-range", "gguf-single200", 1000, false));
-    [Fact] public void ReuseSwitchesToFasterTier() => Assert.Equal("gguf-single200", Routing.EffectiveProfile("gguf-single200", "gguf-range", 1000, false));
 }

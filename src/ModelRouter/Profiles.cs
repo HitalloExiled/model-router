@@ -57,9 +57,6 @@ public static class Profiles
     // Full set of known profiles (GGUF + Bonsai), mirrors python PROFILES.
     public static readonly IReadOnlyCollection<string> ProfilesSet;
 
-    public static bool RespectSlots =>
-        Environment.GetEnvironmentVariable("MODEL_ROUTER_RESPECT_SLOTS") != "0";
-
     // Per-slot context window (a client sees one slot, not the whole pool).
     public static readonly IReadOnlyDictionary<string, int> Windows = new Dictionary<string, int>
     {
@@ -87,8 +84,7 @@ public static class Profiles
         ["bonsai-vision"] = 1,
     };
 
-    // Measured decode throughput (tok/s). Speed dominates write/edit, so reuse
-    // prefers a resident tier unless the requested one is materially faster.
+    // Measured decode throughput (tok/s). Speed dominates write/edit.
     // Bonsai 2.5 numbers are the deployed MTP state (see the stack README):
     // decoding with MTP runs ~20-35% faster than the same tier without it.
     public static readonly IReadOnlyDictionary<string, int> Speed = new Dictionary<string, int>
@@ -102,11 +98,6 @@ public static class Profiles
         ["bonsai-penta128"] = 104, ["bonsai-hexa128"] = 104,
         ["bonsai-octo64"] = 104, ["bonsai-vision"] = 135,
     };
-
-    // A switch costs a boot and, across weights groups, a full re-prefill;
-    // inside a group the slot dump restores the KV.
-    public const double SPEED_SWITCH_RATIO = 1.25;
-    public const double SPEED_SWITCH_CROSS = 1.5;
 
     // family == python family(): returns "bonsai" | "gguf" | null.
     public static string? Family(string profile) =>
@@ -123,21 +114,11 @@ public static class Profiles
         return $"{Family(profile) ?? "x"}-{Convert.ToHexString(hash).ToLowerInvariant()[..10]}";
     }
 
-    // Weights group per tier: tiers that share a file share slot dumps.
-    public static readonly IReadOnlyDictionary<string, string> Group;
-
     static Profiles()
     {
-        Group = ProfilesSetFor(ProfilesSetSource());
         var all = new HashSet<string>(GgufAll).Union(BonsaiAll);
         LlamaAll = all.ToImmutableArray();
         VisionCapable = all.ToImmutableArray();
         ProfilesSet = all.ToImmutableArray();
     }
-
-    private static IReadOnlyCollection<string> ProfilesSetSource()
-        => new HashSet<string>(GgufAll).Union(BonsaiAll).ToImmutableArray();
-
-    private static IReadOnlyDictionary<string, string> ProfilesSetFor(IReadOnlyCollection<string> profiles)
-        => profiles.ToDictionary(p => p, WeightsKey);
 }

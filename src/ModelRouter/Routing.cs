@@ -6,44 +6,10 @@ public static class Routing
 {
     public sealed record RouteRequest(string Profile, string? Effort, bool WantMmproj, List<string> Notes);
 
-    // Prefer the resident backend unless the requested tier is much faster.
-    // A switch costs a boot and, across weights groups, a full re-prefill;
-    // inside a group the slot dump restores the KV. Mirrors python
-    // effective_profile (speed-aware tier reuse).
-    public static string EffectiveProfile(string wanted, string? current, double estTokens, bool needVision)
-    {
-        if (current is not null && Profiles.Windows.TryGetValue(current, out var window))
-        {
-            // Media never forces a switch off a backend that can carry the
-            // encoder.
-            if (needVision && !Profiles.VisionCapable.Contains(current))
-                return wanted;
-            if (Profiles.Family(current) != Profiles.Family(wanted))
-                return wanted;
-            int curSlots = Profiles.Slots.TryGetValue(current, out var cs) ? cs : 1;
-            int wantSlots = Profiles.Slots.TryGetValue(wanted, out var ws) ? ws : 1;
-            bool enoughSlots = !Profiles.RespectSlots || curSlots >= wantSlots;
-            if (enoughSlots && estTokens < 0.9 * window)
-            {
-                // The requested tier can only justify a switch if it also fits.
-                if (Profiles.Windows.TryGetValue(wanted, out var wantWindow)
-                    && estTokens < 0.9 * wantWindow)
-                {
-                    int curSpeed = Profiles.Speed.TryGetValue(current, out var csp) ? csp : 0;
-                    int wantSpeed = Profiles.Speed.TryGetValue(wanted, out var wsp) ? wsp : 0;
-                    bool sameGroup = Profiles.Group.TryGetValue(current, out var cg)
-                        && Profiles.Group.TryGetValue(wanted, out var wg) && cg == wg;
-                    double ratio = sameGroup
-                        ? Profiles.SPEED_SWITCH_RATIO
-                        : Profiles.SPEED_SWITCH_CROSS;
-                    if (wantSpeed > curSpeed * ratio)
-                        return wanted;
-                }
-                return current;
-            }
-        }
-        return wanted;
-    }
+    // The requested tier is authoritative: it encodes how many slots (agents)
+    // and how much VRAM the caller budgeted. The router never substitutes a
+    // different resident tier; a tier change is a backend swap (see
+    // BackendManager.EnsureBackendAsync).
 
     // Encoder (mmproj) state is sticky: resident encoder also serves text.
     // Mirrors python same_backend.

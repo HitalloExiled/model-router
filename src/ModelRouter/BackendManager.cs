@@ -5,6 +5,10 @@ using System.Text.Json.Nodes;
 
 namespace ModelRouter;
 
+// Ok: the requested tier is serving. Busy: the running tier is still streaming
+// and the drain timed out (503, retry). Failed: the backend did not start.
+public enum BeginStatus { Ok, Busy, Failed }
+
 // Manages the single resident backend (llama.cpp GGUF or Bonsai). Mirrors
 // python: state dict + lock, backend_containers / healthy / stop /
 // launch_command / start_backend / ensure_backend / idle_watch / adopt, plus
@@ -78,6 +82,11 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly int IdleSec =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_IDLE_SEC") ?? "21600");
     public static readonly int BootTimeout = 420;
+    // Stopping the backend aborts every stream still reading from it, so a
+    // tier change drains first. On timeout the request fails with 503 and the
+    // resident tier stays untouched.
+    public static readonly double DrainTimeoutSec = double.Parse(
+        Environment.GetEnvironmentVariable("MODEL_ROUTER_DRAIN_TIMEOUT") ?? "300");
 
     // Boot log lives under ~/.local/share (NOT /tmp): the router may run in a
     // mount namespace with a private /tmp, which would hide the log.
@@ -115,15 +124,23 @@ public sealed class BackendManager : IAsyncDisposable
     private readonly SemaphoreSlim _lock = new(1, 1);
     private string? _profile;
     private bool _profileMmproj;
-    private bool _busy;
-    private DateTime _lastUsed = new DateTime(1970, 1, 1);
+    private int _busy;
+    private long _lastUsedTicks;
     private int _active;
     private HttpClient? _http;
     private HttpClient? _slotHttp;
 
     public string? Profile => _profile;
     public bool ProfileMmproj => _profileMmproj;
-    public bool Busy => _busy;
+    public bool Busy => Volatile.Read(ref _busy) != 0;
+
+    // Read without the lock: a tier swap holds it while it waits for the
+    // in-flight requests, so EndAsync must never need it.
+    private DateTime LastUsed
+    {
+        get => new DateTime(Interlocked.Read(ref _lastUsedTicks), DateTimeKind.Utc);
+        set => Interlocked.Exchange(ref _lastUsedTicks, value.Ticks);
+    }
 
     public SemaphoreSlim Lock => _lock;
 
@@ -312,7 +329,7 @@ public sealed class BackendManager : IAsyncDisposable
     }
 
     // Mirrors python ensure_backend. Assumes Lock held.
-    public async Task<bool> EnsureBackendAsync(string profile, bool wantMmproj)
+    public async Task<BeginStatus> EnsureBackendAsync(string profile, bool wantMmproj)
     {
         var name = _profile;
         var curMmproj = _profileMmproj;
@@ -322,10 +339,15 @@ public sealed class BackendManager : IAsyncDisposable
 
         bool same = Routing.SameBackend(name, curMmproj, profile, wantMmproj);
         if (same && existing)
-            return true;
+            return BeginStatus.Ok;
 
         if (existing || _profile is not null)
+        {
+            if (!await Drain.WaitAsync(() => Volatile.Read(ref _active),
+                    TimeSpan.FromSeconds(DrainTimeoutSec), TimeSpan.FromMilliseconds(250), Log))
+                return BeginStatus.Busy;
             await DoStopBackendAsync();
+        }
 
         // Wait for the port to actually free (teardown races). If it never
         // frees, do NOT start a second container: health would answer from the
@@ -341,35 +363,37 @@ public sealed class BackendManager : IAsyncDisposable
         if (await IsBackendHealthyAsync())
         {
             Log($"backend port still in use after 120s; refusing to start {profile}");
-            return false;
+            return BeginStatus.Failed;
         }
-        return await DoStartBackendAsync(profile, wantMmproj);
+        return await DoStartBackendAsync(profile, wantMmproj)
+            ? BeginStatus.Ok : BeginStatus.Failed;
     }
 
     // ---- relay-facing API (takes/releases the lock itself) ----
 
-    // Mirrors the relay's `with lock:` open block. Returns false (=> 502) if
-    // the wanted profile cannot be made to serve.
-    public async Task<bool> BeginAsync(string? profile, bool wantMmproj)
+    // Mirrors the relay's `with lock:` open block. A tier change holds the lock
+    // while it drains and swaps, so no request is served by the old tier and
+    // no in-flight stream is aborted.
+    public async Task<BeginStatus> BeginAsync(string? profile, bool wantMmproj)
     {
         await _lock.WaitAsync();
         try
         {
             if (profile is not null && Profiles.ProfilesSet.Contains(profile))
             {
-                _busy = true;
+                Volatile.Write(ref _busy, 1);
                 try
                 {
-                    if (!await EnsureBackendAsync(profile, wantMmproj))
-                        return false;
+                    var status = await EnsureBackendAsync(profile, wantMmproj);
+                    if (status != BeginStatus.Ok) return status;
                 }
                 finally
                 {
-                    _busy = false;
+                    Volatile.Write(ref _busy, 0);
                 }
             }
-            _active += 1;
-            return true;
+            Interlocked.Increment(ref _active);
+            return BeginStatus.Ok;
         }
         finally
         {
@@ -377,19 +401,14 @@ public sealed class BackendManager : IAsyncDisposable
         }
     }
 
-    // Mirrors the relay's `finally` block.
-    public async Task EndAsync()
+    // Mirrors the relay's `finally` block. Lock-free: a tier swap waits on
+    // `_active` while holding `_lock`.
+    public Task EndAsync()
     {
-        await _lock.WaitAsync();
-        try
-        {
-            _lastUsed = DateTime.UtcNow;
-            _active = Math.Max(0, _active - 1);
-        }
-        finally
-        {
-            _lock.Release();
-        }
+        LastUsed = DateTime.UtcNow;
+        if (Interlocked.Decrement(ref _active) < 0)
+            Interlocked.Exchange(ref _active, 0);
+        return Task.CompletedTask;
     }
 
     // ---- idle watch (mirrors python idle_watch: one lock hold covers the
@@ -408,8 +427,8 @@ public sealed class BackendManager : IAsyncDisposable
                         await _lock.WaitAsync(ct);
                         try
                         {
-                            bool unload = _profile is not null && _active == 0
-                                && DateTime.UtcNow - _lastUsed > TimeSpan.FromSeconds(IdleSec);
+                            bool unload = _profile is not null && Volatile.Read(ref _active) == 0
+                                && DateTime.UtcNow - LastUsed > TimeSpan.FromSeconds(IdleSec);
                             if (unload)
                             {
                                 Log($"idle {IdleSec}s: unloading {_profile}");
@@ -636,7 +655,7 @@ public sealed class BackendManager : IAsyncDisposable
             _profileMmproj = args.Contains("mmproj");
             // Adoption happens at startup: without this the idle watcher sees a
             // last use from 1970 and unloads the fresh backend 30 s later.
-            _lastUsed = DateTime.UtcNow;
+            LastUsed = DateTime.UtcNow;
         }
         finally
         {

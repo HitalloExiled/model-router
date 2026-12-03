@@ -21,6 +21,17 @@ public static class RouterEndpoints
         app.MapGet("/health", (HttpContext ctx, BackendManager backend) =>
             HealthEndpoint.HandleAsync(ctx, backend));
 
+        // The only supported way to stop the backend: it drains in-flight
+        // streams, saves warm slots and then stops the container. A bare
+        // `docker stop` skips the save and costs a full re-prefill on boot.
+        app.MapPost("/admin/backend/stop", async (HttpContext ctx, BackendManager backend) =>
+        {
+            bool ok = await backend.StopBackendGracefulAsync();
+            ctx.Response.StatusCode = ok ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
+            ctx.Response.ContentType = "application/json";
+            await ctx.Response.WriteAsync(ok ? "{\"status\":\"stopped\"}" : "{\"status\":\"busy\"}");
+        });
+
         app.MapGet("/v1/models", (HttpContext ctx, BackendManager backend, RelayService relay) =>
             ModelsEndpoint.HandleAsync(ctx, ctx.Request.Path.Value ?? "/v1/models", backend, relay));
 

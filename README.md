@@ -65,5 +65,33 @@ at the repo root when it exists (a symlink to that same file keeps a single
 source) through `scripts/lib/env.sh`; `MODEL_ROUTER_ENV_FILE` overrides the
 path and anything already exported wins.
 
+## Slot cache and safe backend stop
+
+A slot dump belongs to the exact boot geometry that produced it: weights file,
+number of slots, per-slot context, KV cache type, flash-attention, kv-unified,
+MTP/spec, mmproj and build. The launchers expose that identity as `--slot-key`
+(`serve-bonsai.sh --slot-key`, `serve-llama.sh --slot-key`); the router names
+each dump `<key>-slotN.bin`. A dump from a different geometry is ignored, so
+`duo200` and `quad128` sharing the same weights file no longer try to restore
+each other's 2-slot/4-slot state (which failed with `n_stream mismatch` and
+left the slot cold). `/health` reports `slots_restored`, `slot_key` and
+`last_restore_error`; the per-boot restore line is also appended to
+`~/.local/share/model-router/slot-restore.log`.
+
+Stop the backend through the router, never with a bare `docker stop`:
+
+```
+scripts/stop-backend.sh            # POST /admin/backend/stop
+```
+
+The handler drains in-flight streams, saves the warm slots and then stops the
+container. `docker stop` skips the save and forces a full re-prefill on the
+next boot.
+
+A router process that only adopted an already-running backend (for example a
+second instance started for debugging) does **not** stop that backend when it
+exits. Only the process that launched the backend, or an explicit
+`/admin/backend/stop`, owns its lifecycle.
+
 The Python implementation this port replaced is kept only in history
 (`backup/main-python`).

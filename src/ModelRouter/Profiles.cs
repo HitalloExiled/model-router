@@ -99,20 +99,87 @@ public static class Profiles
         ["bonsai-octo64"] = 104, ["bonsai-vision"] = 135,
     };
 
+    // Default image refs, kept here so the fallback slot key can include the
+    // build without duplicating the pin in BackendManager.
+    public const string DefaultLlamaImage =
+        "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089";
+    public const string DefaultBonsaiImage = "bonsai-llama-4090:sm89";
+
     // family == python family(): returns "bonsai" | "gguf" | null.
     public static string? Family(string profile) =>
         BonsaiAll.Contains(profile) ? "bonsai" :
         GgufAll.Contains(profile) ? "gguf" : null;
 
-    // Stable per-weights-file key: the unit a slot dump can be restored into.
-    public static string WeightsKey(string profile)
+    // Manual fallback for the launcher's --slot-key. A slot dump is valid only
+    // for the geometry that produced it, so the key covers every input that
+    // changes the KV layout or the saved state: weights, slots, per-slot ctx,
+    // KV type, flash-attn, kv-unified, spec/MTP, mmproj and the build. The
+    // "fallback-" namespace keeps it from ever matching a script key; mixing
+    // the two would restore the wrong shape. The launcher remains the source
+    // of truth when it can answer.
+    public static string SlotKey(string profile, bool wantMmproj)
     {
-        string name = GgufFiles.TryGetValue(profile, out var g) ? g
+        string family = Family(profile) ?? "x";
+        int slots = Slots.TryGetValue(profile, out int s) ? s : 1;
+        int window = Windows.TryGetValue(profile, out int w) ? w : 0;
+        string kv = KvType(profile);
+        string spec = Spec(profile);
+        bool mmproj = wantMmproj || profile.EndsWith("-vision", StringComparison.Ordinal);
+        string image = family == "bonsai"
+            ? EnvOr("MODEL_ROUTER_BONSAI_IMAGE", DefaultBonsaiImage)
+            : EnvOr("MODEL_ROUTER_LLAMA_IMAGE", DefaultLlamaImage);
+        string weights = GgufFiles.TryGetValue(profile, out var g) ? g
             : BonsaiFiles.TryGetValue(profile, out var b) ? b
             : profile;
-        byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(name));
-        return $"{Family(profile) ?? "x"}-{Convert.ToHexString(hash).ToLowerInvariant()[..10]}";
+        string src = string.Join('|',
+            "fallback",
+            $"family={family}",
+            $"weights={weights}",
+            $"slots={slots}",
+            $"ctx={window}",
+            $"kvk={kv}",
+            $"kvv={kv}",
+            "fa=on",
+            $"kvunified={(slots <= 1 ? 1 : 0)}",
+            $"spec={spec}",
+            $"mmproj={(mmproj ? "on" : "off")}",
+            $"build={image}");
+        byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(src));
+        return $"fallback-{family}-{Convert.ToHexString(hash).ToLowerInvariant()[..10]}";
     }
+
+    private static string EnvOr(string name, string fallback)
+    {
+        var v = Environment.GetEnvironmentVariable(name);
+        return string.IsNullOrEmpty(v) ? fallback : v;
+    }
+
+    // Same defaults as the launchers; the env override is part of the key.
+    private static string KvType(string profile)
+    {
+        if (Family(profile) == "bonsai")
+            return EnvOr("MODEL_ROUTER_BONSAI_KV_TYPE",
+                profile == "bonsai-vision" ? "q8_0" : "q4_0");
+        return profile is "gguf-range" or "gguf-vision" ? "q8_0" : "q4_0";
+    }
+
+    // Speculative-decoding mode, mirroring the launchers' resolution.
+    private static string Spec(string profile)
+    {
+        if (Family(profile) != "bonsai")
+            return profile is "gguf-speed" or "gguf-single200"
+                ? "draft-mtp:nmax=3" : "none";
+        string mode = EnvOr("MODEL_ROUTER_BONSAI_MTP", "auto");
+        if (mode == "auto")
+            return MtpFits.Contains(profile) ? "on" : "off";
+        return mode;
+    }
+
+    private static readonly HashSet<string> MtpFits =
+    [
+        "bonsai-max", "bonsai-duo256", "bonsai-duo200", "bonsai-duo128",
+        "bonsai-quad128", "bonsai-vision",
+    ];
 
     static Profiles()
     {

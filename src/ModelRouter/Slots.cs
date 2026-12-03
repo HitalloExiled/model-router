@@ -1,32 +1,33 @@
 
 namespace ModelRouter;
 
-// Slot-cache helpers: a dump belongs to a weights file, not to a tier or a
-// slot count. Mirrors python slot_weights_key / slot_file_name /
-// slot_restore_candidates / slots_to_save / prune_slot_cache.
+// Slot-cache helpers: a dump belongs to a boot geometry, not to a weights file.
+// The key (launcher --slot-key or the namespaced Profiles.SlotKey fallback)
+// covers weights, n_parallel, per-slot ctx, KV type, FA, kv-unified, spec, mmproj
+// and build. Restoring a dump from a different geometry used to fail with
+// n_stream mismatch, silently leaving the slot cold.
 public static class Slots
 {
     // Below this many tokens a re-prefill is cheaper than touching the disk.
     public static int SaveMin =>
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_SLOT_SAVE_MIN") ?? "2048");
 
-    public static string WeightsKey(string profile) => Profiles.WeightsKey(profile);
-
     // Safe for the server's fs_validate_filename (no separators, no "..",
-    // < 255 chars) and bound to the weights file.
-    public static string FileName(string profile, int slotId)
-        => $"{WeightsKey(profile)}-slot{slotId}.bin";
+    // < 255 chars). The key already namespaces family and geometry.
+    public static string FileName(string key, int slotId)
+        => $"{key}-slot{slotId}.bin";
 
     // (slot id, filename) pairs to restore into a freshly booted profile.
-    // Only slots the resident profile actually has are returned; duplicate
-    // names collapse to their first occurrence (python dict.fromkeys).
-    public static List<(int SlotId, string Name)> RestoreCandidates(string profile, IEnumerable<string> names)
+    // Only slots the resolved boot geometry actually has are returned;
+    // duplicate names collapse to their first occurrence (python dict.fromkeys).
+    public static List<(int SlotId, string Name)> RestoreCandidates(
+        string key, int nSlots, IEnumerable<string> names)
     {
-        if (!Profiles.Slots.TryGetValue(profile, out int nSlots))
+        if (nSlots <= 0)
             return new List<(int, string)>();
         var wanted = new Dictionary<string, int>();
         for (int i = 0; i < nSlots; i++)
-            wanted[FileName(profile, i)] = i;
+            wanted[FileName(key, i)] = i;
         var result = new List<(int SlotId, string Name)>();
         var seen = new HashSet<string>();
         foreach (var name in names)

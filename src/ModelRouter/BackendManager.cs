@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
@@ -70,10 +71,9 @@ public sealed class BackendManager : IAsyncDisposable
     // (prefill -5.6%) and its recurrent-state fixes #31913/#32434/#32137 were
     // latent, never observed in our traffic.
     public static readonly string LlamaImage = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_LLAMA_IMAGE")
-        ?? "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089";
+        "MODEL_ROUTER_LLAMA_IMAGE") ?? Profiles.DefaultLlamaImage;
     public static readonly string BonsaiImage = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_BONSAI_IMAGE") ?? "bonsai-llama-4090:sm89";
+        "MODEL_ROUTER_BONSAI_IMAGE") ?? Profiles.DefaultBonsaiImage;
 
     public static readonly int RouterPort =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_PORT") ?? "18089");
@@ -98,11 +98,17 @@ public sealed class BackendManager : IAsyncDisposable
     // ---- slot persistence ----
     public static readonly string SlotDir = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_SLOT_DIR") ?? Path.Combine(RouterDir, "slot-cache");
+    // Restore outcome per boot, on disk (never mixed with the launcher's boot
+    // log) and in /health: a failed restore must not be silent again.
+    public static readonly string SlotLog = Path.Combine(LogDir, "slot-restore.log");
     private static readonly bool slotPersist = EnvironmentFlag("MODEL_ROUTER_SLOT_PERSIST", "1");
     private static readonly int slotDiskMib =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_SLOT_DISK_MIB") ?? "32768");
     private static readonly int slotIoTimeout =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_SLOT_IO_TIMEOUT") ?? "300");
+    // Slot dumps are keyed by boot geometry, not weights file: ask the launcher
+    // for its --slot-key once per (profile, mmproj) and reuse it.
+    private readonly ConcurrentDictionary<(string Profile, bool Mmproj), string> _slotKeys = new();
 
     // ---- prefill admission gate ----
     private static readonly bool prefillGate = EnvironmentFlag("MODEL_ROUTER_PREFILL_GATE", "1");
@@ -124,6 +130,13 @@ public sealed class BackendManager : IAsyncDisposable
     private readonly SemaphoreSlim _lock = new(1, 1);
     private string? _profile;
     private bool _profileMmproj;
+    // 1 when this process only adopted a backend it did not launch. Such a
+    // process must not stop it on exit (a second router for debugging would
+    // otherwise kill the shared backend).
+    private int _adopted;
+    private int _slotsRestored;
+    private string? _lastRestoreKey;
+    private string? _lastRestoreError;
     private int _busy;
     private long _lastUsedTicks;
     private int _active;
@@ -133,6 +146,9 @@ public sealed class BackendManager : IAsyncDisposable
     public string? Profile => _profile;
     public bool ProfileMmproj => _profileMmproj;
     public bool Busy => Volatile.Read(ref _busy) != 0;
+    public int SlotsRestored => Volatile.Read(ref _slotsRestored);
+    public string? LastRestoreKey => Volatile.Read(ref _lastRestoreKey);
+    public string? LastRestoreError => Volatile.Read(ref _lastRestoreError);
 
     // Read without the lock: a tier swap holds it while it waits for the
     // in-flight requests, so EndAsync must never need it.
@@ -213,6 +229,7 @@ public sealed class BackendManager : IAsyncDisposable
         }
         _profile = null;
         _profileMmproj = false;
+        Volatile.Write(ref _adopted, 0);
         PrefixCache.Clear();
     }
 
@@ -220,6 +237,23 @@ public sealed class BackendManager : IAsyncDisposable
     {
         await _lock.WaitAsync();
         try { await DoStopBackendAsync(); }
+        finally { _lock.Release(); }
+    }
+
+    // Graceful stop for the admin endpoint / scripts: drain in-flight streams
+    // before saving the warm slot and killing the container. Returns false when
+    // the drain times out (the resident backend is left untouched).
+    public async Task<bool> StopBackendGracefulAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            if (!await Drain.WaitAsync(() => Volatile.Read(ref _active),
+                    TimeSpan.FromSeconds(DrainTimeoutSec), TimeSpan.FromMilliseconds(250), Log))
+                return false;
+            await DoStopBackendAsync();
+            return true;
+        }
         finally { _lock.Release(); }
     }
 
@@ -318,8 +352,9 @@ public sealed class BackendManager : IAsyncDisposable
             {
                 _profile = profile;
                 _profileMmproj = wantMmproj;
+                Volatile.Write(ref _adopted, 0);
                 Log($"profile {profile} listening");
-                await RestoreSlotCacheAsync(profile);
+                await RestoreSlotCacheAsync(profile, wantMmproj);
                 return true;
             }
             await Task.Delay(3000);
@@ -543,6 +578,7 @@ public sealed class BackendManager : IAsyncDisposable
         try
         {
             string? profile = _profile;
+            bool mmproj = _profileMmproj;
             var phases = await BackendSlotStateAsync();
             if (phases is null) return;
             var infos = new List<SlotSaveInfo>();
@@ -558,10 +594,11 @@ public sealed class BackendManager : IAsyncDisposable
                 Log($"slot save skipped: only {free / (1024 * 1024 * 1024)} GiB free");
                 return;
             }
+            string key = await SlotKeyAsync(profile, mmproj);
             var kept = new HashSet<string>();
             foreach (var sid in slots)
             {
-                string name = Slots.FileName(profile, sid);
+                string name = Slots.FileName(key, sid);
                 var (ok, raw) = await SlotActionAsync("save", sid, name);
                 if (!ok)
                 {
@@ -586,9 +623,13 @@ public sealed class BackendManager : IAsyncDisposable
         }
     }
 
-    private async Task RestoreSlotCacheAsync(string profile)
+    private async Task RestoreSlotCacheAsync(string profile, bool wantMmproj)
     {
+        Volatile.Write(ref _slotsRestored, 0);
+        Volatile.Write(ref _lastRestoreError, null);
+        Volatile.Write(ref _lastRestoreKey, null);
         if (!slotPersist || !Profiles.ProfilesSet.Contains(profile)) return;
+        if (!Profiles.Slots.TryGetValue(profile, out int nSlots)) return;
         string[] names;
         try
         {
@@ -604,18 +645,98 @@ public sealed class BackendManager : IAsyncDisposable
         }
         try
         {
-            foreach (var (sid, name) in Slots.RestoreCandidates(profile, names))
+            string key = await SlotKeyAsync(profile, wantMmproj);
+            Volatile.Write(ref _lastRestoreKey, key);
+            var candidates = Slots.RestoreCandidates(key, nSlots, names);
+            if (candidates.Count == 0)
+            {
+                LogSlot($"profile={profile} key={key} slots={nSlots} restored=0 candidates=0 (cold)");
+                return;
+            }
+            int restored = 0;
+            string? error = null;
+            foreach (var (sid, name) in candidates)
             {
                 var (ok, raw) = await SlotActionAsync("restore", sid, name);
-                if (ok) Log($"slot {sid} restored from {name}");
-                else Log($"slot {sid} restore failed: {Preview(raw)}");
+                if (ok) restored++;
+                else
+                {
+                    error = $"slot {sid}: {Preview(raw)}";
+                    Log($"slot {sid} restore failed: {Preview(raw)}");
+                }
+            }
+            Volatile.Write(ref _slotsRestored, restored);
+            Volatile.Write(ref _lastRestoreError, error);
+            LogSlot($"profile={profile} key={key} slots={nSlots} restored={restored}/{candidates.Count} error={error ?? "none"}");
+        }
+        catch (Exception e)
+        {
+            Volatile.Write(ref _lastRestoreError, e.Message);
+            LogSlot($"profile={profile} restore skipped: {e.Message}");
+        }
+    }
+
+    // Ask the launcher for the geometry key it will boot with (--slot-key).
+    // Cached per (profile, mmproj): stop/restore happen under the backend lock,
+    // but the cache is concurrent so a health read can never race a boot.
+    private async Task<string> SlotKeyAsync(string profile, bool wantMmproj)
+    {
+        var k = (profile, wantMmproj);
+        if (_slotKeys.TryGetValue(k, out var cached)) return cached;
+        string value = await ComputeSlotKeyAsync(profile, wantMmproj);
+        _slotKeys[k] = value;
+        return value;
+    }
+
+    private async Task<string> ComputeSlotKeyAsync(string profile, bool wantMmproj)
+    {
+        try
+        {
+            var argv = LaunchCommand(profile, wantMmproj);
+            if (argv is { Count: > 0 })
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = argv[0],
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                foreach (var arg in argv.Skip(1)) psi.ArgumentList.Add(arg);
+                psi.ArgumentList.Add("--slot-key");
+                // Same slot dir as the launch, so no stray stack-local default.
+                psi.Environment["MODEL_ROUTER_SLOT_CACHE_DIR"] = SlotDir;
+                using var proc = Process.Start(psi);
+                if (proc is not null)
+                {
+                    var stderrTask = proc.StandardError.ReadToEndAsync();
+                    string stdout = await proc.StandardOutput.ReadToEndAsync();
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    try { await proc.WaitForExitAsync(cts.Token); }
+                    catch (OperationCanceledException)
+                    {
+                        try { proc.Kill(true); } catch { }
+                    }
+                    await stderrTask;
+                    string? line = stdout
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .LastOrDefault(IsSafeSlotKey);
+                    if (line is not null) return line;
+                }
             }
         }
         catch (Exception e)
         {
-            Log($"slot restore skipped: {e.Message}");
+            Log($"slot key from launcher failed, using fallback: {e.Message}");
         }
+        return Profiles.SlotKey(profile, wantMmproj);
     }
+
+    // Safe for fs_validate_filename and clearly a key, not a log line.
+    private static bool IsSafeSlotKey(string s) =>
+        s.Length is > 2 and <= 200
+        && !s.Contains('/') && !s.Contains('\\') && !s.Contains("..")
+        && !s.Contains(' ') && s.Contains('-');
 
     private async Task<(bool Ok, byte[] Raw)> SlotActionAsync(string action, int slotId, string filename)
     {
@@ -653,9 +774,18 @@ public sealed class BackendManager : IAsyncDisposable
         {
             _profile = prof;
             _profileMmproj = args.Contains("mmproj");
+            Volatile.Write(ref _adopted, 1);
             // Adoption happens at startup: without this the idle watcher sees a
             // last use from 1970 and unloads the fresh backend 30 s later.
             LastUsed = DateTime.UtcNow;
+            // Expose the geometry key the next save/restore will use, even
+            // when this process adopted a backend it did not boot.
+            try
+            {
+                Volatile.Write(ref _lastRestoreKey,
+                    await SlotKeyAsync(prof, _profileMmproj));
+            }
+            catch { }
         }
         finally
         {
@@ -667,7 +797,11 @@ public sealed class BackendManager : IAsyncDisposable
     // ---- dispose ----
     public async ValueTask DisposeAsync()
     {
-        await StopBackendAsync();
+        // Only the process that launched (or explicitly took over) the backend
+        // owns its lifecycle. A second router that merely adopted it must leave
+        // the shared backend alone on exit.
+        if (Volatile.Read(ref _adopted) == 0)
+            await StopBackendAsync();
         _http?.Dispose();
         _slotHttp?.Dispose();
     }
@@ -741,4 +875,18 @@ public sealed class BackendManager : IAsyncDisposable
 
     private static void Log(string msg)
         => Console.WriteLine($"[router {DateTime.Now:HH:mm:ss}] {msg}");
+
+    // Boot-restore evidence goes to a dedicated file: the launcher's boot log
+    // is being written concurrently by the process relay.
+    private static void LogSlot(string msg)
+    {
+        Log(msg);
+        try
+        {
+            Directory.CreateDirectory(LogDir);
+            File.AppendAllText(SlotLog,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {msg}{Environment.NewLine}");
+        }
+        catch { }
+    }
 }

@@ -33,7 +33,8 @@ public static class Infer
             if (args.Contains("--parallel 4"))
                 return "bonsai-quad128";
             if (args.Contains("--parallel 6"))
-                return "bonsai-hexa128";
+                return args.Contains("-c 393216") || args.Contains("--ctx-size 393216")
+                    ? "bonsai-hexa64" : "bonsai-hexa128";
             if (args.Contains("--parallel 5"))
                 return "bonsai-penta128";
             if (args.Contains("--parallel 3"))

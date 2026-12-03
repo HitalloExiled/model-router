@@ -283,6 +283,7 @@ echo "  prism/bonsai-2.5-27b-duo128   (ternary, 2x128K)"
 echo "  prism/bonsai-2.5-27b-quad128  (ternary, 4x128K)"
 echo "  prism/bonsai-2.5-27b-penta128 (ternary, 5x128K)"
 echo "  prism/bonsai-2.5-27b-hexa128  (ternary, 6x128K, max 128K)"
+echo "  prism/bonsai-2.5-27b-hexa64   (ternary, 6x64K, MTP)"
 echo "  prism/bonsai-2.5-27b-octo64   (ternary, 8x64K)"
 echo "  prism/bonsai-2.5-27b-vision   (ternary, 64K + mmproj)"
 echo

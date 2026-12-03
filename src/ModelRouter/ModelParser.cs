@@ -11,8 +11,8 @@ public sealed class ModelParser
 
     private static readonly string[] bonsaiTiers =
     [
-        "trio256", "trio200", "duo256", "duo200", "hexa128", "penta128",
-        "octo64", "quad128", "duo128", "vision", "max",
+        "trio256", "trio200", "duo256", "duo200", "hexa128", "hexa64",
+        "penta128", "octo64", "quad128", "duo128", "vision", "max",
     ];
 
     public record Result(string Profile, string? Effort);

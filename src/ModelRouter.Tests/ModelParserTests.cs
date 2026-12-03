@@ -18,6 +18,8 @@ public class ModelParserTests
     [InlineData("bonsai-2.5-27b-trio256-medium", "bonsai-trio256", "medium")]
     [InlineData("bonsai-2.5-27b-trio200-low", "bonsai-trio200", "low")]
     [InlineData("bonsai-2.5-27b-quad128-low", "bonsai-quad128", "low")]
+    [InlineData("bonsai-2.5-27b-hexa64", "bonsai-hexa64", null)]
+    [InlineData("bonsai-2.5-27b-hexa64-high", "bonsai-hexa64", "high")]
     [InlineData("bonsai-2.5-27b-octo64-xhigh", "bonsai-octo64", "xhigh")]
     [InlineData("mystery-model", "gguf-range", null)]
     [InlineData("mystery-model-low", "gguf-range", "low")]

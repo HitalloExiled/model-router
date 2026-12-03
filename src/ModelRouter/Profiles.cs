@@ -34,6 +34,7 @@ public static class Profiles
             ["bonsai-quad128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-penta128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-hexa128"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
+            ["bonsai-hexa64"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-octo64"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
             ["bonsai-vision"] = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf",
         };
@@ -46,7 +47,7 @@ public static class Profiles
         ["bonsai-max", "bonsai-duo256", "bonsai-duo200", "bonsai-trio256",
          "bonsai-trio200",
          "bonsai-duo128", "bonsai-quad128", "bonsai-penta128", "bonsai-hexa128",
-         "bonsai-octo64", "bonsai-vision"];
+         "bonsai-hexa64", "bonsai-octo64", "bonsai-vision"];
 
     // Everything served by a llama.cpp-family image: budgets apply here.
     public static readonly IReadOnlyCollection<string> LlamaAll;
@@ -68,6 +69,7 @@ public static class Profiles
         ["bonsai-trio256"] = 262144, ["bonsai-trio200"] = 204800,
         ["bonsai-duo128"] = 131072, ["bonsai-quad128"] = 131072,
         ["bonsai-penta128"] = 131072, ["bonsai-hexa128"] = 131072,
+        ["bonsai-hexa64"] = 65536,
         ["bonsai-octo64"] = 65536, ["bonsai-vision"] = 65536,
     };
 
@@ -80,7 +82,8 @@ public static class Profiles
         ["bonsai-max"] = 1, ["bonsai-duo256"] = 2, ["bonsai-duo200"] = 2,
         ["bonsai-trio256"] = 3,
         ["bonsai-trio200"] = 3, ["bonsai-duo128"] = 2, ["bonsai-quad128"] = 4,
-        ["bonsai-penta128"] = 5, ["bonsai-hexa128"] = 6, ["bonsai-octo64"] = 8,
+        ["bonsai-penta128"] = 5, ["bonsai-hexa128"] = 6, ["bonsai-hexa64"] = 6,
+        ["bonsai-octo64"] = 8,
         ["bonsai-vision"] = 1,
     };
 
@@ -96,6 +99,9 @@ public static class Profiles
         ["bonsai-trio256"] = 102, ["bonsai-trio200"] = 101,
         ["bonsai-duo128"] = 126, ["bonsai-quad128"] = 130,
         ["bonsai-penta128"] = 104, ["bonsai-hexa128"] = 104,
+        // 6x64K + MTP: derived from octo64's measured 122 (same 64K slot and
+        // MTP); not booted with MTP yet.
+        ["bonsai-hexa64"] = 122,
         ["bonsai-octo64"] = 104, ["bonsai-vision"] = 135,
     };
 
@@ -178,7 +184,7 @@ public static class Profiles
     private static readonly HashSet<string> MtpFits =
     [
         "bonsai-max", "bonsai-duo256", "bonsai-duo200", "bonsai-duo128",
-        "bonsai-quad128", "bonsai-vision",
+        "bonsai-quad128", "bonsai-hexa64", "bonsai-vision",
     ];
 
     static Profiles()

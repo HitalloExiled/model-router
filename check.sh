@@ -8,6 +8,22 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 bash -n "$root/serve-llama.sh"
 
+# Slot key: geometry-scoped, stable, and available before the image/model
+# gates (the router asks for it at stop/boot time).
+mkdir -p "$tmp/slot-cache"
+slot_key() {
+  MODEL_ROUTER_GGUF_DIR="$tmp/no-model" \
+    MODEL_ROUTER_SLOT_CACHE_DIR="$tmp/slot-cache" \
+    "$root/serve-llama.sh" "$@"
+}
+range_key="$(slot_key --profile range --slot-key)"
+[[ "$range_key" =~ ^qwen3\.8-gguf-[0-9a-f]{10}$ ]]
+[[ "$range_key" == "$(slot_key --profile range --slot-key)" ]]
+# range and max share the weights file; ctx makes them different geometries.
+[[ "$range_key" != "$(slot_key --profile max --slot-key)" ]]
+[[ "$range_key" != "$(slot_key --profile duo --slot-key)" ]]
+[[ "$range_key" != "$(slot_key --profile range --mmproj on --slot-key)" ]]
+
 # The serve script pins the image by digest, and a tag lookup would not tell
 # whether that exact build is present locally.
 image="$(sed -n 's/^docker_image="${MODEL_ROUTER_LLAMA_IMAGE:-\(.*\)}"$/\1/p' "$root/serve-llama.sh")"

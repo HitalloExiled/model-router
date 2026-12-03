@@ -6,7 +6,7 @@
 #   serve-llama.sh [--profile speed|range|max|duo|duo128|quad|vision] [--port N] [--host H]
 #                  [--context N] [--parallel N]
 #                  [--estimate] [--dry-run] [--no-vram-check] [--list] [--help]
-#                  [-- <extra llama-server args...>]
+#                  [--slot-key] [-- <extra llama-server args...>]
 #
 # Profiles (article recipe, tuned for 24GB):
 #   speed:  MTP draft file, 64K ctx, q4_0 KV, draft-mtp n=3  (~42 tok/s class)
@@ -36,7 +36,7 @@ usage() {
 usage: $(basename -- "$0") [--profile speed|range|max|duo|duo128|quad|vision] [--port N] [--host H]
        [--context N] [--parallel N]
        [--estimate] [--dry-run] [--no-vram-check] [--list] [--help]
-       [-- <extra llama-server args...>]
+       [--slot-key] [-- <extra llama-server args...>]
 
   --profile speed|range|max|duo|duo128|quad|vision|single200  preset (default: range)
                             speed:  MTP draft file, 64K ctx, q4_0 KV, draft-mtp n=3
@@ -58,6 +58,9 @@ usage: $(basename -- "$0") [--profile speed|range|max|duo|duo128|quad|vision] [-
   --estimate      print VRAM estimate for the resolved setup and exit 0
   --dry-run       print the docker command and exit 0
   --no-vram-check skip the VRAM pre-flight gate
+  --slot-key      print the slot-cache key for this exact boot geometry and
+                  exit 0 (weights, slots, ctx/slot, KV, FA, kv-unified, spec,
+                  mmproj, build). The router names slot dumps with it.
   --list          list available .gguf files and exit 0
   -- <args...>    extra args appended to llama-server
 
@@ -85,6 +88,7 @@ parallel_slots="1"
 mtp_n="3"
 mmproj_mode="auto"
 estimate_only=0
+slot_key_only=0
 dry_run=0
 vram_check=1
 if [[ "${MODEL_ROUTER_NO_VRAM_CHECK:-0}" == "1" ]]; then vram_check=0; fi
@@ -106,6 +110,7 @@ while (( $# )); do
     --mmproj) mmproj_mode="${2:?--mmproj needs on|off|auto}"; shift 2 ;;
     --mmproj=*) mmproj_mode="${1#--mmproj=}"; shift ;;
     --estimate) estimate_only=1; shift ;;
+    --slot-key) slot_key_only=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --no-vram-check) vram_check=0; shift ;;
     --list)
@@ -184,6 +189,28 @@ case "$profile" in
   *) printf 'Unknown --profile: %s (want speed|range|max|duo|duo128|quad|vision|single200)\n' "$profile" >&2; exit 1 ;;
 esac
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
+
+# Slot-cache identity: a dump is only valid for the exact KV geometry that
+# produced it (n_parallel, per-slot ctx, cache type, spec, mmproj, build). The
+# router names slot dumps with this key and never restores a different shape.
+if [[ "$slot_key_only" == "1" ]]; then
+  weights_bytes="$(stat -c%s -- "$file" 2>/dev/null || printf '0')"
+  build_id=""
+  if command -v docker >/dev/null 2>&1; then
+    build_id="$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
+      "$docker_image" 2>/dev/null || true)"
+  fi
+  [[ -z "$build_id" ]] && build_id="$docker_image"
+  kvunified=1; (( parallel_slots > 1 )) && kvunified=0
+  mmproj_flag=off; [[ -n "$mmproj_file" ]] && mmproj_flag=on
+  ctx_slot=$(( ctx / parallel_slots ))
+  spec_id="none"
+  if (( ${#spec[@]} > 0 )); then spec_id="draft-mtp:nmax=${mtp_n}"; fi
+  slot_key_src="weights=$(basename -- "$file"):${weights_bytes}|slots=${parallel_slots}|ctx=${ctx_slot}|kvk=${kv_type}|kvv=${kv_type}|fa=on|kvunified=${kvunified}|spec=${spec_id}|mmproj=${mmproj_flag}|build=${build_id}"
+  slot_hash="$(printf '%s' "$slot_key_src" | sha1sum | cut -c1-10)"
+  printf 'qwen3.8-gguf-%s\n' "$slot_hash"
+  exit 0
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   printf 'error: docker not found\n' >&2

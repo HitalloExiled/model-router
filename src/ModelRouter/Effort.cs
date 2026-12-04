@@ -17,9 +17,17 @@ public static class Effort
     private const string BUDGET_MESSAGE =
         "\n\nOkay, I have thought enough. Time to write the final answer.";
 
-    // Bonsai in a tool loop needs room to finish the plan before it emits the
-    // call; tested agent profile uses a 16k thinking budget.
-    public const int TOOL_BUDGET_FLOOR = 16384;
+    // Bonsai in a tool loop gets this hard upper bound. The floor is a cap, not
+    // a target: with 16k the `low` template was measured rambling to 22k
+    // reasoning chars (2026-12-04), while 4096 keeps tool calls valid (2/2)
+    // and bounds the worst case. Override for experiments with
+    // MODEL_ROUTER_BONSAI_TOOL_BUDGET.
+    public const int DEFAULT_TOOL_BUDGET_FLOOR = 4096;
+    public static readonly int TOOL_BUDGET_FLOOR = ParseToolBudgetFloor(
+        Environment.GetEnvironmentVariable("MODEL_ROUTER_BONSAI_TOOL_BUDGET"));
+
+    public static int ParseToolBudgetFloor(string? raw) =>
+        int.TryParse(raw, out var value) && value > 0 ? value : DEFAULT_TOOL_BUDGET_FLOOR;
 
     // Leave the model room to answer after the forced transition.
     public const int ANSWER_RESERVE = 1536;
@@ -59,6 +67,11 @@ public static class Effort
         ["bonsai"] = new Dictionary<string, EffortPolicy>
         {
             ["none"] = new("none", null),
+            // Keep low on the medium template. The template's own "low"
+            // instruction ("keep your thinking brief") measured *more*
+            // reasoning than medium (11.9k vs 4.0k chars, 2026-12-04); the
+            // hard budget is what actually bounds the turn. `none` is the
+            // routine path, low only narrows the budget.
             ["low"] = new("medium", 1536),
             ["medium"] = new("medium", 6144),
             ["high"] = new("xhigh", 8192),
@@ -270,15 +283,99 @@ public static class Effort
         return false;
     }
 
+    // ---- compaction detection ----
+    // OpenCode compaction is an ordinary chat completion: it keeps the tool
+    // list (so the cached prefix stays valid) and asks the model to summarize.
+    // These are the prompts the harness sends; match on text so the summarizer
+    // never spends a tool budget thinking.
+    private static readonly string[] compactionMarkers =
+    {
+        "summarize what was done in this conversation",
+        "you must summarize the conversation above",
+        "update the existing checkpoint in the conversation above",
+        "return only the updated markdown sections",
+        // NOTE: do not match "serialized record of earlier conversation":
+        // OpenCode injects that checkpoint header into every normal turn after
+        // a compaction, so it would pin the rest of the session to none.
+    };
+
+    public static bool IsCompactionRequest(JsonNode? root)
+    {
+        if (root is not JsonObject r) return false;
+        // Only the system and the last user message are the instruction. The
+        // conversation history can quote a marker (e.g. a session discussing
+        // compaction), and after a compaction the checkpoint header is part of
+        // the history; scanning it all would pin normal turns to none.
+        var sb = new StringBuilder();
+        AppendText(sb, r["system"]);
+        JsonObject? lastUser = null;
+        if (r["messages"] is JsonArray messages)
+        {
+            foreach (var msgNode in messages)
+            {
+                if (msgNode is not JsonObject msg) continue;
+                if (SafeString(msg["role"]) == "system")
+                    AppendText(sb, msg["content"]);
+                else if (SafeString(msg["role"]) == "user")
+                    lastUser = msg;
+            }
+        }
+        if (lastUser is not null) AppendText(sb, lastUser["content"]);
+        string text = sb.ToString();
+        foreach (var marker in compactionMarkers)
+            if (text.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    // Content is either a string or an array of parts ({type:"text",text:...}).
+    private static void AppendText(StringBuilder sb, JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonValue v when v.TryGetValue<string>(out var s):
+                sb.Append('\n').Append(s);
+                break;
+            case JsonArray arr:
+                foreach (var item in arr)
+                    AppendText(sb, item is JsonObject part ? part["text"] : item);
+                break;
+        }
+    }
+
     // ---- apply_effort_policy (mutates) ----
     private static bool ApplyEffortPolicy(JsonObject decoded, string path, string effort,
         string? family, ref EffortMeta meta, List<string> notes)
     {
+        // Force thinking off for a compaction summary, whatever the session
+        // variant asked for. Tools stay in the body: removing them would change
+        // the prefix and throw away the cache. This is the case that used to
+        // hit the 16k tool floor and fail with "summary reached the output
+        // token limit".
+        if (family == "bonsai" && IsCompactionRequest(decoded))
+        {
+            meta = meta with { Effort = "none", Template = "none" };
+            notes.Add("compaction: effort none");
+            if (path.StartsWith(MessagesPath))
+            {
+                var ctk = GetOrCreateObject(decoded, "chat_template_kwargs");
+                ctk["enable_thinking"] = false;
+                ctk.Remove("reasoning_effort");
+                decoded.Remove("reasoning_effort");
+            }
+            else
+            {
+                decoded["reasoning_effort"] = "none";
+                foreach (var key in budgetKeys) decoded.Remove(key);
+                decoded.Remove("reasoning_budget_message");
+            }
+            return true;
+        }
         var p = GetPolicy(family, effort);
         string template = p.Template;
         int? configured = p.Budget;
         meta = meta with { Template = template };
-        bool toolLoop = family == "bonsai" && HasToolContext(decoded);
+        bool toolLoop = family == "bonsai" && effort != "none" && HasToolContext(decoded);
         if (toolLoop)
         {
             configured = TOOL_BUDGET_FLOOR;
@@ -371,8 +468,8 @@ public static class Effort
         }
         // A bare forced </think> lands mid-sentence; give the model a
         // transition first, whoever set the budget. An explicit client message
-        // still wins. Tool loops skip it: the 16k floor means the natural
-        // reasoning fits, and the message anchored malformed calls.
+        // still wins. Tool loops skip it: the floor is a hard cap, and the
+        // message anchored malformed calls.
         if (capped && !toolLoop && !decoded.ContainsKey("reasoning_budget_message"))
             decoded["reasoning_budget_message"] = BUDGET_MESSAGE;
         return true;
@@ -404,9 +501,11 @@ public static class Effort
             effort = null;
             meta = meta with { Effort = null };
         }
-        if (effort is not null)
+        string? family = Profiles.Family(profile);
+        bool compaction = family == "bonsai" && IsCompactionRequest(decoded);
+        if (effort is not null || compaction)
         {
-            bool changed = ApplyEffortPolicy(decoded, path, effort, Profiles.Family(profile), ref meta, notes);
+            bool changed = ApplyEffortPolicy(decoded, path, effort ?? "none", family, ref meta, notes);
             modified = modified || changed;
         }
 

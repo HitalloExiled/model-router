@@ -8,6 +8,8 @@ public class InferTests
     [InlineData("llama-server --alias qwen3.8-gguf-max-low", "gguf-max")]
     [InlineData("llama-server --alias=mystery-model", "gguf-range")]
     [InlineData("Ternary-Bonsai --parallel 8 --ctx-size 262144", "bonsai-octo64")]
+    [InlineData("Ternary-Bonsai --parallel 6 --ctx-size 393216", "bonsai-hexa64")]
+    [InlineData("Ternary-Bonsai --parallel 6 --ctx-size 786432", "bonsai-hexa128")]
     [InlineData("Ternary-Bonsai --parallel 3 --ctx-size 614400", "bonsai-trio200")]
     [InlineData("Ternary-Bonsai --parallel 3 --ctx-size 262144", "bonsai-trio256")]
     [InlineData("Ternary-Bonsai --ctx-size 262144 --mmproj", "bonsai-vision")]

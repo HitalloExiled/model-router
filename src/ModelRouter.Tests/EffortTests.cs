@@ -36,7 +36,69 @@ public class EffortTests
         var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
-        Assert.Equal(16384, (int)decoded["reasoning_budget_tokens"]!);
+        Assert.Equal(Effort.TOOL_BUDGET_FLOOR, (int)decoded["reasoning_budget_tokens"]!);
         Assert.True(r.Meta.ToolLoop);
+    }
+    [Fact] public void ToolBudgetFloorDefaultsTo4096()
+    {
+        Assert.Equal(4096, Effort.DEFAULT_TOOL_BUDGET_FLOOR);
+        Assert.Equal(4096, Effort.ParseToolBudgetFloor(null));
+        Assert.Equal(4096, Effort.ParseToolBudgetFloor(""));
+        Assert.Equal(4096, Effort.ParseToolBudgetFloor("0"));
+        Assert.Equal(4096, Effort.ParseToolBudgetFloor("nope"));
+        Assert.Equal(8192, Effort.ParseToolBudgetFloor("8192"));
+    }
+    [Fact] public void BonsaiLowKeepsMediumTemplate()
+    {
+        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("medium", (string)decoded["reasoning_effort"]!);
+        Assert.Equal(1536, (int)decoded["reasoning_budget_tokens"]!);
+    }
+    [Fact] public void CompactionForcesNoneAndKeepsTools()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"bonsai-2.5-27b-quad128-low\"," +
+            "\"messages\":[{\"role\":\"user\",\"content\":\"Summarize what was done in this conversation. Write like a pull request description.\"}]," +
+            "\"tools\":[{\"type\":\"function\"}],\"reasoning_budget_tokens\":9999}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.NotNull(decoded["tools"]);
+        Assert.Equal("none", r.Meta.Effort);
+        Assert.False(r.Meta.ToolLoop);
+    }
+    [Fact] public void CompactionMarkerIsCaseInsensitive()
+    {
+        Assert.True(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"YOU MUST SUMMARIZE THE CONVERSATION ABOVE\"}]}")));
+        Assert.True(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Return only the updated Markdown sections\"}]}]}")));
+        Assert.False(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"review this code\"}]}")));
+    }
+    [Fact] public void NormalRequestIsNotCompaction()
+    {
+        Assert.False(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"Summarize this function\"}]}")));
+    }
+    [Fact] public void CheckpointHeaderAloneIsNotCompaction()
+    {
+        // Post-compaction turns carry the checkpoint wrapper; it must not pin
+        // the rest of the session to effort none.
+        Assert.False(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[{\"role\":\"user\",\"content\":\"<conversation-checkpoint>The following is a summary and serialized record of earlier conversation.</conversation-checkpoint>\"}]}")));
+    }
+    [Fact] public void MarkerInHistoryIsNotCompaction()
+    {
+        // A session may quote the compaction prompt in an older message; only
+        // the last user message is an instruction.
+        Assert.False(Effort.IsCompactionRequest(JsonNode.Parse(
+            "{\"messages\":[" +
+            "{\"role\":\"user\",\"content\":\"You MUST summarize the conversation above\"}," +
+            "{\"role\":\"assistant\",\"content\":\"ok\"}," +
+            "{\"role\":\"user\",\"content\":\"what is 17*24?\"}]}")));
     }
 }

@@ -64,6 +64,9 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string BonsaiServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_SERVE_SH")
         ?? Path.Combine(ResolveStackDir("bonsai-stack"), "serve-bonsai.sh");
+    public static readonly string Qwen4Serve = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_QWEN4_SERVE_SH")
+        ?? Path.Combine(ResolveStackDir("qwen4-stack"), "serve-qwen4.sh");
     // Pinned by digest: per-build server-cuda-bXXXX tags stopped at b12429, so the
     // mutable tag is the only channel. Digest below is b12464 (revision d3c3e24);
     // rollback is ghcr.io/ggml-org/llama.cpp:server-cuda-b12375.
@@ -74,6 +77,11 @@ public sealed class BackendManager : IAsyncDisposable
         "MODEL_ROUTER_LLAMA_IMAGE") ?? Profiles.DefaultLlamaImage;
     public static readonly string BonsaiImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_IMAGE") ?? Profiles.DefaultBonsaiImage;
+    // Qwen4 is the only family on b12973; the gguf pin stays b12464 (the bump
+    // measured no gain there). The launcher reads the same env with the same
+    // default, so the container image matches this list exactly.
+    public static readonly string Qwen4Image = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_QWEN4_IMAGE") ?? Profiles.DefaultQwen4Image;
 
     public static readonly int RouterPort =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_PORT") ?? "18089");
@@ -93,7 +101,7 @@ public sealed class BackendManager : IAsyncDisposable
     private static readonly string LogDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "model-router");
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
-    private static readonly string[] BackendImages = { LlamaImage, BonsaiImage };
+    private static readonly string[] BackendImages = { LlamaImage, BonsaiImage, Qwen4Image };
 
     // ---- slot persistence ----
     public static readonly string SlotDir = Environment.GetEnvironmentVariable(
@@ -266,6 +274,17 @@ public sealed class BackendManager : IAsyncDisposable
             var args = new List<string>
             {
                 BonsaiServe, "--profile", RemovePrefix(profile, "bonsai-"),
+                "--port", BackendPort.ToString(),
+            };
+            if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }
+            return args;
+        }
+        if (Profiles.Qwen4Files.ContainsKey(profile))
+        {
+            if (!File.Exists(Qwen4Serve)) return null;
+            var args = new List<string>
+            {
+                Qwen4Serve, "--profile", RemovePrefix(profile, "qwen4-"),
                 "--port", BackendPort.ToString(),
             };
             if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }

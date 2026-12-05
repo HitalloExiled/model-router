@@ -12,7 +12,7 @@ Makefile
 scripts/                 build/run/setup/download launchers
 src/ModelRouter/         router (Program.cs + pure logic + BackendManager)
 src/ModelRouter.Tests/   xUnit v3 unit tests
-stacks/                  gguf-stack / bonsai-stack submodules
+stacks/                  gguf-stack / bonsai-stack submodules; qwen4-stack plain
 probes/                  .NET file-based apps (effort, cache-reuse, parallel,
                          prefill-bench, prefill-probe, slot-persist, e2e)
 ```
@@ -57,6 +57,7 @@ them into the service (no unit edit), after a `systemctl --user daemon-reload`:
 ```
 MODEL_ROUTER_GGUF_DIR=/path/to/gguf
 MODEL_ROUTER_BONSAI_DIR=/path/to/bonsai
+MODEL_ROUTER_QWEN4_DIR=/path/to/qwen4
 MODEL_ROUTER_SLOT_DIR=/path/to/slot-cache
 ```
 

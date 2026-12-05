@@ -42,6 +42,15 @@ public sealed class ModelParser
             }
             return new Result("bonsai-max", effort);
         }
+        if (rest.Contains("qwen4"))
+        {
+            // Catalog ids are qwen4-35b-a3b-<quant>-<window>; keep the tier
+            // word so the two quants stay distinct. Unknown qwen4 names land
+            // on the quality/speed tier.
+            if (rest.Contains("iq3xxs") || rest.Contains("256k"))
+                return new Result("qwen4-iq3xxs-256k", effort);
+            return new Result("qwen4-iq4xs-64k", effort);
+        }
         if (rest.Contains("gguf-vision"))
             return new Result("gguf-vision", effort);
         if (rest.Contains("gguf-speed"))

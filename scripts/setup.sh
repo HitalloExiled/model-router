@@ -42,6 +42,7 @@ resolve_stack() {
 }
 GGUF_STACK="$(resolve_stack gguf-stack)"
 BONSAI_STACK="$(resolve_stack bonsai-stack)"
+QWEN4_STACK="$(resolve_stack qwen4-stack)"
 MODEL_ROUTER="${ROOT_DIR}"
 # The router is the .NET 11 AOT port (single-file ELF); MODEL_ROUTER_BIN
 # overrides the binary path.
@@ -129,10 +130,18 @@ log "docker daemon ok; GPU visible"
 log "Ensuring docker images..."
 
 LLAMA_IMAGE="${MODEL_ROUTER_LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b11854}"
+QWEN4_IMAGE="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 
 if ! docker image inspect "${LLAMA_IMAGE}" >/dev/null 2>&1; then
   log "Pulling ${LLAMA_IMAGE} (first time, ~7GB)..."
   docker pull "${LLAMA_IMAGE}"
+fi
+
+# Qwen4's own build (b12973). It is pinned by digest because the mutable
+# server-cuda tag has moved past it; the gguf family stays on its own pin.
+if ! docker image inspect "${QWEN4_IMAGE}" >/dev/null 2>&1; then
+  log "Pulling ${QWEN4_IMAGE} (qwen4, ~7GB)..."
+  docker pull "${QWEN4_IMAGE}"
 fi
 
 # Bonsai: PrismML fork of llama.cpp, built from the submodule at the tagged
@@ -210,7 +219,9 @@ WorkingDirectory=${ROOT_DIR}
 ExecStart=${ROUTER_BIN}
 Environment=MODEL_ROUTER_LLAMA_SERVE_SH=${GGUF_STACK}/serve-llama.sh
 Environment=MODEL_ROUTER_BONSAI_SERVE_SH=${BONSAI_STACK}/serve-bonsai.sh
+Environment=MODEL_ROUTER_QWEN4_SERVE_SH=${QWEN4_STACK}/serve-qwen4.sh
 Environment=MODEL_ROUTER_BONSAI_IMAGE=${BONSAI_IMAGE}
+Environment=MODEL_ROUTER_QWEN4_IMAGE=${QWEN4_IMAGE}
 Environment=MODEL_ROUTER_PORT=${ROUTER_PORT}
 Environment=MODEL_ROUTER_BACKEND_PORT=${BACKEND_PORT}
 Environment=MODEL_ROUTER_IDLE_SEC=${IDLE_SEC}

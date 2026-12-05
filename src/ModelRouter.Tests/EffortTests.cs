@@ -70,6 +70,38 @@ public class EffortTests
         Assert.Equal("none", r.Meta.Effort);
         Assert.False(r.Meta.ToolLoop);
     }
+    [Fact] public void Qwen4LowUsesLowTemplateAndBudget()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq4xs-64k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        Assert.Equal("qwen4-iq4xs-64k", r.Profile);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("low", (string)decoded["reasoning_effort"]!);
+        Assert.Equal(512, (int)decoded["reasoning_budget_tokens"]!);
+    }
+    [Fact] public void Qwen4MediumMapsToHighTemplate()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("high", (string)decoded["reasoning_effort"]!);
+        Assert.Equal(2048, (int)decoded["reasoning_budget_tokens"]!);
+    }
+    [Fact] public void Qwen4CompactionForcesNone()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-low\"," +
+            "\"messages\":[{\"role\":\"user\",\"content\":\"Summarize what was done in this conversation.\"}]," +
+            "\"tools\":[{\"type\":\"function\"}],\"reasoning_budget_tokens\":9999}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.NotNull(decoded["tools"]);
+        Assert.Equal("none", r.Meta.Effort);
+    }
     [Fact] public void CompactionMarkerIsCaseInsensitive()
     {
         Assert.True(Effort.IsCompactionRequest(JsonNode.Parse(

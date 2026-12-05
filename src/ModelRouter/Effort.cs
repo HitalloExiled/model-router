@@ -77,6 +77,18 @@ public static class Effort
             ["high"] = new("xhigh", 8192),
             ["xhigh"] = new("xhigh", null),
         },
+        // Qwen4's template accepts low/high/xhigh/off; `medium` is rejected
+        // with HTTP 400/500, so it maps to the `high` template. `low` needs a
+        // hard budget: without one it can starve the answer (measured with
+        // max_tokens 768, 2026-12-05); 512 terminates cleanly.
+        ["qwen4"] = new Dictionary<string, EffortPolicy>
+        {
+            ["none"] = new("none", null),
+            ["low"] = new("low", 512),
+            ["medium"] = new("high", 2048),
+            ["high"] = new("xhigh", 4096),
+            ["xhigh"] = new("xhigh", null),
+        },
     };
 
     private static readonly Dictionary<string, Dictionary<string, string>> styles = new()
@@ -352,7 +364,7 @@ public static class Effort
         // the prefix and throw away the cache. This is the case that used to
         // hit the 16k tool floor and fail with "summary reached the output
         // token limit".
-        if (family == "bonsai" && IsCompactionRequest(decoded))
+        if ((family is "bonsai" or "qwen4") && IsCompactionRequest(decoded))
         {
             meta = meta with { Effort = "none", Template = "none" };
             notes.Add("compaction: effort none");
@@ -502,7 +514,7 @@ public static class Effort
             meta = meta with { Effort = null };
         }
         string? family = Profiles.Family(profile);
-        bool compaction = family == "bonsai" && IsCompactionRequest(decoded);
+        bool compaction = (family is "bonsai" or "qwen4") && IsCompactionRequest(decoded);
         if (effort is not null || compaction)
         {
             bool changed = ApplyEffortPolicy(decoded, path, effort ?? "none", family, ref meta, notes);

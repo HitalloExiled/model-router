@@ -11,26 +11,11 @@ public static class Effort
     private const string MessagesPath = "/v1/messages";
     private static readonly string[] budgetKeys = { "reasoning_budget_tokens", "thinking_budget_tokens" };
 
-    // Injected right before the forced end-of-thinking tag when the budget runs
-    // out. Without it llama.cpp forces a bare </think> mid-sentence and Bonsai
-    // often emits EOS, ending the turn with no answer.
-    private const string BUDGET_MESSAGE =
-        "\n\nOkay, I have thought enough. Time to write the final answer.";
-
-    // Bonsai in a tool loop gets this hard upper bound. The floor is a cap, not
-    // a target: with 16k the `low` template was measured rambling to 22k
-    // reasoning chars (2026-12-04), while 4096 keeps tool calls valid (2/2)
-    // and bounds the worst case. Override for experiments with
-    // MODEL_ROUTER_BONSAI_TOOL_BUDGET.
-    public const int DEFAULT_TOOL_BUDGET_FLOOR = 4096;
-    public static readonly int TOOL_BUDGET_FLOOR = ParseToolBudgetFloor(
-        Environment.GetEnvironmentVariable("MODEL_ROUTER_BONSAI_TOOL_BUDGET"));
-
-    public static int ParseToolBudgetFloor(string? raw) =>
-        int.TryParse(raw, out var value) && value > 0 ? value : DEFAULT_TOOL_BUDGET_FLOOR;
-
-    // Leave the model room to answer after the forced transition.
-    public const int ANSWER_RESERVE = 1536;
+    // No family gets an injected reasoning budget: llama.cpp treats
+    // reasoning_budget_tokens as a hard sampler cap (it forces the
+    // end-of-thinking tag), and the sampler re-arms on a new think token, so
+    // a cap can land mid-answer. The template effort is the only control; a
+    // client-provided budget is forwarded as-is.
 
     // One concise example beats an abstract instruction. Prepended to the
     // client system (gguf low/medium). Bonsai keeps no style.
@@ -42,52 +27,49 @@ public static class Effort
         "Solve the next task in the same concise style: at most one sentence of " +
         "reasoning, then the answer on its own line, without labels.";
 
-    public sealed record EffortPolicy(string Template, int? Budget);
+    public sealed record EffortPolicy(string Template);
 
     public sealed record EffortMeta(
         string? Effort,
         string? Origin,
         string? Template,
         object? Budget,
-        bool InjectedBudget,
         bool ToolLoop = false,
         bool Style = false);
 
-    // Backend family -> {tier: (template reasoning_effort, configured budget)}.
+    // Backend family -> {tier: template reasoning_effort}. No tier carries a
+    // token budget: the cap is what hard-cropped reasoning (qwen4 512/1536) and
+    // can force the transition mid-answer. The template alone controls effort.
     private static readonly Dictionary<string, Dictionary<string, EffortPolicy>> policy = new()
     {
         ["gguf"] = new Dictionary<string, EffortPolicy>
         {
-            ["none"] = new("none", null),
-            ["low"] = new("low", 1536),
-            ["medium"] = new("medium", 3072),
-            ["high"] = new("xhigh", 8192),
-            ["xhigh"] = new("xhigh", null),
+            ["none"] = new("none"),
+            ["low"] = new("low"),
+            ["medium"] = new("medium"),
+            ["high"] = new("xhigh"),
+            ["xhigh"] = new("xhigh"),
         },
         ["bonsai"] = new Dictionary<string, EffortPolicy>
         {
-            ["none"] = new("none", null),
+            ["none"] = new("none"),
             // Keep low on the medium template. The template's own "low"
             // instruction ("keep your thinking brief") measured *more*
-            // reasoning than medium (11.9k vs 4.0k chars, 2026-12-04); the
-            // hard budget is what actually bounds the turn. `none` is the
-            // routine path, low only narrows the budget.
-            ["low"] = new("medium", 1536),
-            ["medium"] = new("medium", 6144),
-            ["high"] = new("xhigh", 8192),
-            ["xhigh"] = new("xhigh", null),
+            // reasoning than medium (11.9k vs 4.0k chars, 2026-12-04).
+            ["low"] = new("medium"),
+            ["medium"] = new("medium"),
+            ["high"] = new("xhigh"),
+            ["xhigh"] = new("xhigh"),
         },
         // Qwen4's template accepts low/high/xhigh/off; `medium` is rejected
-        // with HTTP 400/500, so it maps to the `high` template. `low` needs a
-        // hard budget: without one it can starve the answer (measured with
-        // max_tokens 768, 2026-12-05); 512 terminates cleanly.
+        // with HTTP 400/500, so it maps to the `high` template.
         ["qwen4"] = new Dictionary<string, EffortPolicy>
         {
-            ["none"] = new("none", null),
-            ["low"] = new("low", 512),
-            ["medium"] = new("high", 2048),
-            ["high"] = new("xhigh", 4096),
-            ["xhigh"] = new("xhigh", null),
+            ["none"] = new("none"),
+            ["low"] = new("low"),
+            ["medium"] = new("high"),
+            ["high"] = new("xhigh"),
+            ["xhigh"] = new("xhigh"),
         },
     };
 
@@ -109,12 +91,12 @@ public static class Effort
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    // Unknown family falls back to the gguf table: budgeting like Qwen is the
+    // Unknown family falls back to the gguf table: effort like Qwen is the
     // safe default.
     public static EffortPolicy GetPolicy(string? family, string tier)
     {
         var table = family is not null && policy.TryGetValue(family, out var t) ? t : policy["gguf"];
-        return table.TryGetValue(tier, out var p) ? p : new EffortPolicy("medium", null);
+        return table.TryGetValue(tier, out var p) ? p : new EffortPolicy("medium");
     }
 
     private static bool Truthy(JsonNode? node)
@@ -210,19 +192,6 @@ public static class Effort
         return false;
     }
 
-    // ---- effective_budget ----
-    public static int? EffectiveBudget(int? configured, JsonObject decoded)
-    {
-        int? limit = null;
-        if (decoded["max_tokens"] is JsonValue mv && mv.TryGetValue<int>(out var mt) && mt > 0)
-            limit = mt;
-        else if (decoded["max_completion_tokens"] is JsonValue cv && cv.TryGetValue<int>(out var mc) && mc > 0)
-            limit = mc;
-        if (limit is null) return configured;
-        int room = limit.Value - ANSWER_RESERVE;
-        if (room < 256) room = Math.Max(128, limit.Value / 2);
-        return configured is null ? room : Math.Min(configured.Value, room);
-    }
 
     // ---- inject_style ----
     public static void InjectStyle(JsonObject decoded, string path, string style)
@@ -385,15 +354,9 @@ public static class Effort
         }
         var p = GetPolicy(family, effort);
         string template = p.Template;
-        int? configured = p.Budget;
         meta = meta with { Template = template };
         bool toolLoop = family == "bonsai" && effort != "none" && HasToolContext(decoded);
-        if (toolLoop)
-        {
-            configured = TOOL_BUDGET_FLOOR;
-            meta = meta with { ToolLoop = true };
-            notes.Add($"tool loop budget {TOOL_BUDGET_FLOOR}");
-        }
+        if (toolLoop) meta = meta with { ToolLoop = true };
         string? mode = ThinkingMode(decoded, path);
         if (mode == "disabled")
         {
@@ -427,7 +390,9 @@ public static class Effort
             meta = meta with { Style = true };
             notes.Add("style injected");
         }
-        int? budget = EffectiveBudget(configured, decoded);
+        // No budget is injected for any family: a token cap hard-crops
+        // reasoning and can force the transition mid-answer. The template
+        // effort is the only control; a client-provided budget is kept.
         if (path.StartsWith(MessagesPath))
         {
             var ctk = GetOrCreateObject(decoded, "chat_template_kwargs");
@@ -435,55 +400,20 @@ public static class Effort
             ctk["reasoning_effort"] = template;
             decoded.Remove("reasoning_effort");
             notes.Add($"effort {effort}->{template}");
-            if (budget is not null)
+            if (HasExplicitBudget(decoded, path))
             {
-                if (HasExplicitBudget(decoded, path))
-                {
-                    meta = meta with { Budget = "client" };
-                    notes.Add("budget kept from client");
-                }
-                else
-                {
-                    if (decoded["thinking"] is JsonObject thinking
-                        && SafeString(thinking["type"]) == "enabled")
-                    {
-                        thinking["budget_tokens"] = budget;
-                    }
-                    else
-                    {
-                        decoded["thinking"] = new JsonObject
-                        {
-                            ["type"] = "enabled",
-                            ["budget_tokens"] = budget,
-                        };
-                    }
-                    meta = meta with { Budget = budget, InjectedBudget = true };
-                    notes.Add($"budget {budget}");
-                }
+                meta = meta with { Budget = "client" };
+                notes.Add("budget kept from client");
             }
             return true;
         }
         decoded["reasoning_effort"] = template;
         notes.Add($"effort {effort}->{template}");
-        bool capped = HasExplicitBudget(decoded, path);
-        if (capped)
+        if (HasExplicitBudget(decoded, path))
         {
             meta = meta with { Budget = "client" };
             notes.Add("budget kept from client");
         }
-        else if (budget is not null)
-        {
-            decoded["reasoning_budget_tokens"] = budget;
-            meta = meta with { Budget = budget, InjectedBudget = true };
-            capped = true;
-            notes.Add($"budget {budget}");
-        }
-        // A bare forced </think> lands mid-sentence; give the model a
-        // transition first, whoever set the budget. An explicit client message
-        // still wins. Tool loops skip it: the floor is a hard cap, and the
-        // message anchored malformed calls.
-        if (capped && !toolLoop && !decoded.ContainsKey("reasoning_budget_message"))
-            decoded["reasoning_budget_message"] = BUDGET_MESSAGE;
         return true;
     }
 

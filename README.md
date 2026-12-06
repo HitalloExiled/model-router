@@ -66,6 +66,33 @@ at the repo root when it exists (a symlink to that same file keeps a single
 source) through `scripts/lib/env.sh`; `MODEL_ROUTER_ENV_FILE` overrides the
 path and anything already exported wins.
 
+## Qwen4-35B-A3B tiers
+
+`qwen4-stack/serve-qwen4.sh` boots the Unsloth UD quants (plain stack, no
+submodule). The 11.5 GB Engram shard stays in host RAM via
+`-ot per_layer_token_embd=CPU -lm mmap -lzm on`; the MTP head is embedded in
+the GGUF, so no sidecar is needed.
+
+| catalog id | weights | slots × ctx | KV | expert offload | measured (MTP depth 1) |
+|---|---|---|---|---|---|
+| `qwen4-35b-a3b-iq4xs-2x128k` (default) | UD-IQ4_XS | 2 × 128K | q4_0 | `-ncmoe 16 --moe-cache-mib 2560` | 143 t/s, 2.4 GiB free, prefill 120K in 53 s |
+| `qwen4-35b-a3b-iq3xxs-128k` | UD-IQ3_XXS | 1 × 128K | q4_0 | none | 187 t/s, 3.3 GiB free |
+| `qwen4-35b-a3b-iq3xxs-200k` | UD-IQ3_XXS | 1 × 200K | q4_0 | none | 183 t/s, 2.2 GiB free |
+| `qwen4-35b-a3b-iq3xxs-256k` | UD-IQ3_XXS | 1 × 256K | q4_0 | none | 135 t/s, 1.6 GiB free |
+
+Offload rule (measured 2026-12-05): `-ncmoe` is used only where it buys slots
+or context. IQ4_XS at 2×128K needs it: without offload a single 128K slot
+leaves 116 MiB and dies during a 120K prefill, and 200K does not boot. The
+IQ3_XXS 128K/200K/256K tiers fit without it, so every expert stays on the GPU
+and decode is not taxed. `-ncmoe 16` moves ~6.5 GiB of experts to the CPU and
+the 2.5 GiB moe cache keeps the hot slices resident, costing ~25% decode;
+MTP depth 2 made that tier slower (117 vs 144 t/s) and was rejected.
+
+`--estimate` discounts the offloaded experts and adds the moe cache;
+`--slot-key` includes the offload layout, so a dump from the offloaded tier
+can never be restored into a resident one. Long-context decode is lower than
+the short-prompt figure: IQ4_XS 2×128K decodes ~84 t/s after a 120K prefill.
+
 ## Slot cache and safe backend stop
 
 A slot dump belongs to the exact boot geometry that produced it: weights file,

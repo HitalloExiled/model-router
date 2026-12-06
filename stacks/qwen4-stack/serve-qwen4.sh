@@ -10,15 +10,18 @@
 # embedded in the GGUF; no sidecar is needed.
 #
 # Usage:
-#   serve-qwen4.sh [--profile iq4xs-64k|iq3xxs-256k] [--port N] [--host H]
-#                  [--context N] [--parallel N] [--mmproj on|off|auto]
-#                  [--estimate] [--dry-run] [--min-headroom MiB]
-#                  [--no-vram-check] [--list] [--help] [--slot-key]
-#                  [-- <extra llama-server args...>]
+#   serve-qwen4.sh [--profile iq4xs-2x128k|iq3xxs-128k|iq3xxs-200k|iq3xxs-256k]
+#                  [--port N] [--host H] [--context N] [--parallel N]
+#                  [--mmproj on|off|auto] [--estimate] [--dry-run]
+#                  [--min-headroom MiB] [--no-vram-check] [--list] [--help]
+#                  [--slot-key] [-- <extra llama-server args...>]
 #
 # Profiles:
-#   iq4xs-64k:   UD-IQ4_XS,  1 slot,  65536 ctx, q8_0 KV, MTP depth 1
-#   iq3xxs-256k: UD-IQ3_XXS, 1 slot, 262144 ctx, q4_0 KV, MTP depth 1
+#   iq4xs-2x128k: UD-IQ4_XS,  2 slots, 131072 ctx/slot, q4_0 KV, MTP depth 1,
+#                 -ncmoe 16 --moe-cache-mib 2560 (default; 143 t/s, 2.4 GiB free)
+#   iq3xxs-128k:  UD-IQ3_XXS, 1 slot,  131072 ctx, q4_0 KV, MTP depth 1
+#   iq3xxs-200k:  UD-IQ3_XXS, 1 slot,  204800 ctx, q4_0 KV, MTP depth 1
+#   iq3xxs-256k:  UD-IQ3_XXS, 1 slot,  262144 ctx, q4_0 KV, MTP depth 1
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM.
 set -euo pipefail
@@ -34,18 +37,22 @@ docker_image="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea
 
 usage() {
   cat <<USAGE
-usage: $(basename -- "$0") [--profile iq4xs-64k|iq3xxs-256k] [--port N] [--host H]
-       [--context N] [--parallel N] [--mmproj on|off|auto]
-       [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
-       [--list] [--help] [--slot-key] [-- <extra llama-server args...>]
+usage: $(basename -- "$0") [--profile iq4xs-2x128k|iq3xxs-128k|iq3xxs-200k|iq3xxs-256k]
+       [--port N] [--host H] [--context N] [--parallel N]
+       [--mmproj on|off|auto] [--estimate] [--dry-run] [--min-headroom MiB]
+       [--no-vram-check] [--list] [--help] [--slot-key]
+       [-- <extra llama-server args...>]
 
-  --profile iq4xs-64k|iq3xxs-256k  preset (default: iq4xs-64k)
-                            iq4xs-64k:   UD-IQ4_XS,  65536 ctx, q8_0 KV, MTP
-                            iq3xxs-256k: UD-IQ3_XXS, 262144 ctx, q4_0 KV, MTP
+  --profile NAME   preset (default: iq4xs-2x128k)
+                            iq4xs-2x128k: UD-IQ4_XS,  2 slots, 131072 ctx/slot,
+                              q4_0 KV, MTP, -ncmoe 16 + moe-cache 2560 MiB
+                            iq3xxs-128k:  UD-IQ3_XXS, 1 slot,  131072 ctx, q4_0
+                            iq3xxs-200k:  UD-IQ3_XXS, 1 slot,  204800 ctx, q4_0
+                            iq3xxs-256k:  UD-IQ3_XXS, 1 slot,  262144 ctx, q4_0
   --port N        listen port (default: 18092)
   --host H        bind host for the log line (container binds 0.0.0.0)
   --context N     override total context tokens
-  --parallel N    parallel slots (default: 1)
+  --parallel N    parallel slots (default: profile preset)
   --mmproj on|off|auto  vision encoder: on (loads the F16 mmproj),
                         off, or auto=off (router upgrades on first image)
   --estimate      print the VRAM estimate and exit 0
@@ -55,8 +62,8 @@ usage: $(basename -- "$0") [--profile iq4xs-64k|iq3xxs-256k] [--port N] [--host 
   --no-vram-check skip the VRAM pre-flight gate
   --slot-key      print the slot-cache key for this exact boot geometry and
                   exit 0 (weights, slots, ctx/slot, KV, FA, kv-unified, MTP,
-                  mmproj, build, CPU-Engram layout). The router names dumps
-                  with it.
+                  mmproj, build, CPU-Engram layout and expert offload). The
+                  router names dumps with it.
   --list          list available .gguf files and exit 0
   -- <args...>    extra args appended to llama-server
 
@@ -69,13 +76,14 @@ Env:
   MODEL_ROUTER_SLOT_CACHE_DIR   host dir bound to /slot-cache for slot
                           save/restore (default: <stack>/slot-cache)
 
-Measured on the RTX 4090 with the desktop running (2026-12-05): IQ4_XS 64K
-q8_0 ~23.0 GB used, prefill 6.3K t/s, decode 128 t/s; IQ3_XXS 256K q4_0
-~22.6 GB, decode 88 t/s. Boot with mmap ~6-10 s.
+Measured on the RTX 4090 with the desktop running (2026-12-05), MTP depth 1:
+IQ4_XS 2x128K q4_0 roughly 21.8 GB used / 2.4 GiB free, 144 t/s short decode,
+prefill 120K in 53 s; IQ3_XXS 128K/200K/256K roughly 20.9/21.9/22.5 GB used,
+187/183/135 t/s short decode. Boot with mmap ~6-10 s.
 USAGE
 }
 
-profile="iq4xs-64k"
+profile="iq4xs-2x128k"
 port="${MODEL_ROUTER_QWEN4_PORT:-18092}"
 host="127.0.0.1"
 ctx_override=""
@@ -97,7 +105,7 @@ models_dir="${MODEL_ROUTER_QWEN4_DIR:-$models_dir_default}"
 while (( $# )); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
-    --profile) profile="${2:?--profile needs iq4xs-64k|iq3xxs-256k}"; shift 2 ;;
+    --profile) profile="${2:?--profile needs iq4xs-2x128k|iq3xxs-128k|iq3xxs-200k|iq3xxs-256k}"; shift 2 ;;
     --profile=*) profile="${1#--profile=}"; shift ;;
     --port) port="${2:?--port needs a value}"; shift 2 ;;
     --port=*) port="${1#--port=}"; shift ;;
@@ -130,19 +138,35 @@ done
 # Per-quant directory + first shard. The second shard (Engram) is loaded
 # automatically from the same directory and pinned to CPU below.
 case "$profile" in
-  iq4xs-64k)
+  iq4xs-2x128k)
     subdir="UD-IQ4_XS"
     file_name="Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-    ctx=65536; kv_type="q8_0"
-    profile_label="UD-IQ4_XS, 64K ctx, q8_0 KV, MTP depth 1" ;;
+    ctx=262144; kv_type="q4_0"; default_slots=2
+    ncmoe=16; moe_cache_mib=2560
+    # 16.77 GiB of the 41 layers are routed experts: 0.409 GiB/layer.
+    expert_mib=419
+    profile_label="UD-IQ4_XS, 2x128K ctx, q4_0 KV, MTP depth 1, -ncmoe 16, moe-cache 2560 MiB" ;;
+  iq3xxs-128k)
+    subdir="UD-IQ3_XXS"
+    file_name="Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+    ctx=131072; kv_type="q4_0"; default_slots=1
+    ncmoe=0; moe_cache_mib=0; expert_mib=340
+    profile_label="UD-IQ3_XXS, 128K ctx, q4_0 KV, MTP depth 1" ;;
+  iq3xxs-200k)
+    subdir="UD-IQ3_XXS"
+    file_name="Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+    ctx=204800; kv_type="q4_0"; default_slots=1
+    ncmoe=0; moe_cache_mib=0; expert_mib=340
+    profile_label="UD-IQ3_XXS, 200K ctx, q4_0 KV, MTP depth 1" ;;
   iq3xxs-256k)
     subdir="UD-IQ3_XXS"
     file_name="Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
-    ctx=262144; kv_type="q4_0"
+    ctx=262144; kv_type="q4_0"; default_slots=1
+    ncmoe=0; moe_cache_mib=0; expert_mib=340
     profile_label="UD-IQ3_XXS, 256K ctx, q4_0 KV, MTP depth 1" ;;
-  *) printf 'Unknown --profile: %s (want iq4xs-64k|iq3xxs-256k)\n' "$profile" >&2; exit 1 ;;
+  *) printf 'Unknown --profile: %s (want iq4xs-2x128k|iq3xxs-128k|iq3xxs-200k|iq3xxs-256k)\n' "$profile" >&2; exit 1 ;;
 esac
-slots="${parallel_slots:-1}"
+slots="${parallel_slots:-$default_slots}"
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
 
 # Accept MODEL_ROUTER_QWEN4_DIR pointing at the Qwen4-35B-A3B root (per-quant
@@ -183,7 +207,7 @@ if [[ "$slot_key_only" == "1" ]]; then
   kvunified=1; (( slots > 1 )) && kvunified=0
   mmproj_flag=off; [[ -n "$mmproj_file" ]] && mmproj_flag=on
   ctx_slot=$(( ctx / slots ))
-  slot_key_src="weights=$(basename -- "$file"):${weights_bytes}|engram=${engram_bytes}|slots=${slots}|ctx=${ctx_slot}|kvk=${kv_type}|kvv=${kv_type}|fa=on|kvunified=${kvunified}|spec=draft-mtp:nmax=1|mmproj=${mmproj_flag}|build=${build_id}|layout=engram-cpu:lzm-on"
+  slot_key_src="weights=$(basename -- "$file"):${weights_bytes}|engram=${engram_bytes}|slots=${slots}|ctx=${ctx_slot}|kvk=${kv_type}|kvv=${kv_type}|fa=on|kvunified=${kvunified}|spec=draft-mtp:nmax=1|mmproj=${mmproj_flag}|build=${build_id}|layout=engram-cpu:lzm-on|offload=ncmoe=${ncmoe}:cache=${moe_cache_mib}"
   slot_hash="$(printf '%s' "$slot_key_src" | sha1sum | cut -c1-10)"
   printf 'qwen4-%s\n' "$slot_hash"
   exit 0
@@ -208,9 +232,9 @@ if [[ -n "$mmproj_file" && ! -f "$mmproj_file" ]]; then
 fi
 
 # Per-token KV estimate (MiB per 1024 tokens). Calibrated from the 2026-12-05
-# measurements on this card: the qwen4 hybrid backbone costs ~18-20 MiB/1k at
-# q4_0 and ~30 MiB/1k at q8_0. Only the first shard is counted as weights;
-# the Engram shard lives on CPU and is not part of VRAM.
+# measurements on this card: the qwen4 hybrid backbone costs ~19-20 MiB/1k at
+# q4_0. Only the first shard is counted as weights; the Engram shard lives on
+# CPU and is not part of VRAM.
 kv_mib_per_1k() {
   case "$1" in
     q8_0) printf '30' ;;
@@ -219,10 +243,14 @@ kv_mib_per_1k() {
   esac
 }
 
-# required_mib <file> <total_ctx> <kv_type> [extra_weights] -> "total|weights|kv".
+# required_mib <file> <total_ctx> <kv_type> <extra_weights> <ncmoe> <cache_mib>
+#   -> "total|weights|kv|offload". The body shard carries every routed expert;
+# -ncmoe N moves the experts of the first N layers to CPU (expert_mib each)
+# and --moe-cache-mib keeps the hot subset back on GPU, so both are applied to
+# the resident weights. Without offload this is the original body+KV+overhead.
 required_mib() {
-  local f="$1" cap="$2" dtype="$3" extra="${4:-}"
-  local bytes per_1k kv_mib weights_mib overhead total
+  local f="$1" cap="$2" dtype="$3" extra="${4:-}" off="${5:-0}" cache="${6:-0}"
+  local bytes per_1k kv_mib weights_mib overhead total offload_mib
   bytes="$(stat -c%s -- "$f" 2>/dev/null || printf '0')"
   if [[ -n "$extra" ]]; then
     bytes=$((bytes + $(stat -c%s -- "$extra" 2>/dev/null || printf '0')))
@@ -231,19 +259,31 @@ required_mib() {
   kv_mib="$(awk -v c="$cap" -v k="$per_1k" \
     'BEGIN { printf "%d", (c / 1024) * k }')"
   weights_mib="$(awk -v b="$bytes" 'BEGIN { printf "%d", b / 1048576 }')"
+  offload_mib=$((off * expert_mib))
+  if (( offload_mib > weights_mib )); then offload_mib="$weights_mib"; fi
+  weights_mib=$((weights_mib - offload_mib + cache))
   overhead=1536  # CUDA context/workspace/graphs, measured from the POC boots
   total=$((weights_mib + kv_mib + overhead))
-  printf '%d|%d|%d' "$total" "$weights_mib" "$kv_mib"
+  printf '%d|%d|%d|%d' "$total" "$weights_mib" "$kv_mib" "$offload_mib"
 }
 
-estimate="$(required_mib "$file" "$ctx" "$kv_type" "$mmproj_file")"
+estimate="$(required_mib "$file" "$ctx" "$kv_type" "$mmproj_file" "$ncmoe" "$moe_cache_mib")"
 need_mib="${estimate%%|*}"; rest="${estimate#*|}"
-weights_mib="${rest%%|*}"; kv_mib="${rest##*|}"
+weights_mib="${rest%%|*}"; rest="${rest#*|}"
+kv_mib="${rest%%|*}"; offload_mib="${rest##*|}"
+body_mib=$((weights_mib + offload_mib - moe_cache_mib))
 
 if [[ "$estimate_only" == "1" ]]; then
-  printf 'Estimate: body ~%d MiB + kv ~%d MiB (%s %s tokens) + overhead 1536 MiB = ~%d MiB (%.1f GiB); Engram on CPU\n' \
-    "$weights_mib" "$kv_mib" "$ctx" "$kv_type" "$need_mib" \
-    "$(awk -v m="$need_mib" 'BEGIN { printf "%.1f", m / 1024 }')"
+  if (( ncmoe > 0 )); then
+    printf 'Estimate: body ~%d MiB - offload %d MiB (-ncmoe %d) + moe-cache %d MiB = %d MiB on GPU; kv ~%d MiB (%s %s tokens) + overhead 1536 MiB = ~%d MiB (%.1f GiB); Engram on CPU\n' \
+      "$body_mib" "$offload_mib" "$ncmoe" "$moe_cache_mib" "$weights_mib" \
+      "$kv_mib" "$ctx" "$kv_type" "$need_mib" \
+      "$(awk -v m="$need_mib" 'BEGIN { printf "%.1f", m / 1024 }')"
+  else
+    printf 'Estimate: body ~%d MiB + kv ~%d MiB (%s %s tokens) + overhead 1536 MiB = ~%d MiB (%.1f GiB); Engram on CPU\n' \
+      "$weights_mib" "$kv_mib" "$ctx" "$kv_type" "$need_mib" \
+      "$(awk -v m="$need_mib" 'BEGIN { printf "%.1f", m / 1024 }')"
+  fi
   exit 0
 fi
 
@@ -253,8 +293,12 @@ if [[ "$vram_check" == "1" ]]; then
     read -r free_mib total_mib <<< "$(nvidia-smi --query-gpu=memory.free,memory.total \
       --format=csv,noheader,nounits | head -1 | tr -d ' ' | tr ',' ' ' || true)"
     if [[ -n "${free_mib:-}" && -n "${total_mib:-}" ]]; then
-      printf 'VRAM: free %d MiB / total %d MiB; need ~%d MiB (body ~%d + kv ~%d + overhead 1536)\n' \
+      printf 'VRAM: free %d MiB / total %d MiB; need ~%d MiB (gpu weights ~%d + kv ~%d + overhead 1536)\n' \
         "$free_mib" "$total_mib" "$need_mib" "$weights_mib" "$kv_mib"
+      if (( ncmoe > 0 )); then
+        printf '      (body ~%d MiB; -ncmoe %d offloads ~%d MiB of experts; moe-cache %d MiB)\n' \
+          "$body_mib" "$ncmoe" "$offload_mib" "$moe_cache_mib"
+      fi
       if (( need_mib > total_mib )); then
         printf 'error: setup needs more than total VRAM\n' >&2
         exit 3
@@ -297,6 +341,13 @@ args=(
   --slot-save-path /slot-cache
   --host 0.0.0.0 --port "$port"
 )
+# Expert offload: keep the attention/SSM of every layer on the GPU and move
+# the routed experts of the first N layers to the CPU; the moe cache holds the
+# hottest expert slices on the GPU. Measured (2026-12-05): -ncmoe 16 frees
+# ~6.5 GiB at the cost of ~25% decode, which is what makes 2x128K fit.
+if (( ncmoe > 0 )); then
+  args+=(-ncmoe "$ncmoe" --moe-cache-mib "$moe_cache_mib")
+fi
 if [[ -n "$mmproj_file" ]]; then
   args+=(--mmproj "/models/$(basename -- "$mmproj_file")")
 fi

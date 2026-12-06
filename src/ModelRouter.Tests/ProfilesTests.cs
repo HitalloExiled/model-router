@@ -34,11 +34,20 @@ public class ProfilesTests
 
     [Fact] public void Qwen4FamilyWindowAndSlotKey()
     {
-        Assert.Equal("qwen4", Profiles.Family("qwen4-iq4xs-64k"));
+        Assert.Equal(4, Profiles.Qwen4All.Count);
+        Assert.Equal("qwen4", Profiles.Family("qwen4-iq4xs-2x128k"));
+        Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-128k"));
+        Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-200k"));
         Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-256k"));
-        Assert.Equal(65536, Profiles.Windows["qwen4-iq4xs-64k"]);
+        // Windows are per slot: 2x128K advertises 128K to each client.
+        Assert.Equal(131072, Profiles.Windows["qwen4-iq4xs-2x128k"]);
+        Assert.Equal(131072, Profiles.Windows["qwen4-iq3xxs-128k"]);
+        Assert.Equal(204800, Profiles.Windows["qwen4-iq3xxs-200k"]);
         Assert.Equal(262144, Profiles.Windows["qwen4-iq3xxs-256k"]);
-        Assert.Equal(1, Profiles.Slots["qwen4-iq4xs-64k"]);
-        Assert.StartsWith("fallback-qwen4-", Profiles.SlotKey("qwen4-iq4xs-64k", false));
+        Assert.Equal(2, Profiles.Slots["qwen4-iq4xs-2x128k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-128k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-200k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-256k"]);
+        Assert.StartsWith("fallback-qwen4-", Profiles.SlotKey("qwen4-iq4xs-2x128k", false));
     }
 }

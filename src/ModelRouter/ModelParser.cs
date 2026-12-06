@@ -44,12 +44,18 @@ public sealed class ModelParser
         }
         if (rest.Contains("qwen4"))
         {
-            // Catalog ids are qwen4-35b-a3b-<quant>-<window>; keep the tier
-            // word so the two quants stay distinct. Unknown qwen4 names land
-            // on the quality/speed tier.
-            if (rest.Contains("iq3xxs") || rest.Contains("256k"))
+            // Catalog ids are qwen4-35b-a3b-<quant>-<shape>; keep the quant
+            // and window so the four tiers stay distinct. Unknown qwen4 names
+            // land on the default quality/speed tier (IQ4_XS 2x128K).
+            if (rest.Contains("iq3xxs"))
+            {
+                if (rest.Contains("128k"))
+                    return new Result("qwen4-iq3xxs-128k", effort);
+                if (rest.Contains("200k"))
+                    return new Result("qwen4-iq3xxs-200k", effort);
                 return new Result("qwen4-iq3xxs-256k", effort);
-            return new Result("qwen4-iq4xs-64k", effort);
+            }
+            return new Result("qwen4-iq4xs-2x128k", effort);
         }
         if (rest.Contains("gguf-vision"))
             return new Result("gguf-vision", effort);

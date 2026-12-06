@@ -73,9 +73,9 @@ public class EffortTests
     [Fact] public void Qwen4LowUsesLowTemplateAndBudget()
     {
         var body = Encoding.UTF8.GetBytes(
-            "{\"model\":\"qwen4-35b-a3b-iq4xs-64k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            "{\"model\":\"qwen4-35b-a3b-iq4xs-2x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
-        Assert.Equal("qwen4-iq4xs-64k", r.Profile);
+        Assert.Equal("qwen4-iq4xs-2x128k", r.Profile);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("low", (string)decoded["reasoning_effort"]!);
         Assert.Equal(512, (int)decoded["reasoning_budget_tokens"]!);

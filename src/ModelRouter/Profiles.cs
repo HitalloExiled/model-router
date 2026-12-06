@@ -42,12 +42,16 @@ public static class Profiles
     // Qwen4-35B-A3B (Unsloth UD quants). One directory per quant under
     // Qwen4-35B-A3B/: the first shard is the GPU-visible body, the second is
     // the Engram (per_layer_token_embd) kept on CPU by the launcher's -ot.
-    // iq4xs-64k is the quality/speed tier (q8_0 KV); iq3xxs-256k is the
-    // long-context tier (q4_0 KV).
+    // iq4xs-2x128k is the default tier: 2 slots x 128K, q4_0 KV, with the
+    // experts of 16 layers offloaded to the CPU (-ncmoe 16 + 2.5 GiB cache)
+    // because 2x128K does not fit without it. The iq3xxs tiers trade quality
+    // for long context and need no offload: 128K/200K/256K single-slot.
     public static readonly IReadOnlyDictionary<string, string> Qwen4Files =
         new Dictionary<string, string>
         {
-            ["qwen4-iq4xs-64k"] = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            ["qwen4-iq4xs-2x128k"] = "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+            ["qwen4-iq3xxs-128k"] = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+            ["qwen4-iq3xxs-200k"] = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
             ["qwen4-iq3xxs-256k"] = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
         };
 
@@ -62,7 +66,8 @@ public static class Profiles
          "bonsai-hexa64", "bonsai-octo64", "bonsai-vision"];
 
     public static readonly IReadOnlyCollection<string> Qwen4All =
-        ["qwen4-iq4xs-64k", "qwen4-iq3xxs-256k"];
+        ["qwen4-iq4xs-2x128k", "qwen4-iq3xxs-128k", "qwen4-iq3xxs-200k",
+         "qwen4-iq3xxs-256k"];
 
     // Everything served by a llama.cpp-family image: budgets apply here.
     public static readonly IReadOnlyCollection<string> LlamaAll;
@@ -86,7 +91,8 @@ public static class Profiles
         ["bonsai-penta128"] = 131072, ["bonsai-hexa128"] = 131072,
         ["bonsai-hexa64"] = 65536,
         ["bonsai-octo64"] = 65536, ["bonsai-vision"] = 65536,
-        ["qwen4-iq4xs-64k"] = 65536, ["qwen4-iq3xxs-256k"] = 262144,
+        ["qwen4-iq4xs-2x128k"] = 131072, ["qwen4-iq3xxs-128k"] = 131072,
+        ["qwen4-iq3xxs-200k"] = 204800, ["qwen4-iq3xxs-256k"] = 262144,
     };
 
     // Parallel slots each profile boots with.
@@ -101,7 +107,8 @@ public static class Profiles
         ["bonsai-penta128"] = 5, ["bonsai-hexa128"] = 6, ["bonsai-hexa64"] = 6,
         ["bonsai-octo64"] = 8,
         ["bonsai-vision"] = 1,
-        ["qwen4-iq4xs-64k"] = 1, ["qwen4-iq3xxs-256k"] = 1,
+        ["qwen4-iq4xs-2x128k"] = 2, ["qwen4-iq3xxs-128k"] = 1,
+        ["qwen4-iq3xxs-200k"] = 1, ["qwen4-iq3xxs-256k"] = 1,
     };
 
     // Measured decode throughput (tok/s). Speed dominates write/edit.
@@ -120,8 +127,10 @@ public static class Profiles
         // MTP); not booted with MTP yet.
         ["bonsai-hexa64"] = 122,
         ["bonsai-octo64"] = 104, ["bonsai-vision"] = 135,
-        // Qwen4 measured on the 4090 with MTP depth 1 (2026-12-05).
-        ["qwen4-iq4xs-64k"] = 128, ["qwen4-iq3xxs-256k"] = 88,
+        // Qwen4 measured on the 4090 with MTP depth 1 (2026-12-05), short-prompt
+        // decode; long-context decode is lower (see stacks/qwen4-stack notes).
+        ["qwen4-iq4xs-2x128k"] = 143, ["qwen4-iq3xxs-128k"] = 186,
+        ["qwen4-iq3xxs-200k"] = 183, ["qwen4-iq3xxs-256k"] = 135,
     };
 
     // Default image refs, kept here so the fallback slot key can include the
@@ -165,6 +174,7 @@ public static class Profiles
             : BonsaiFiles.TryGetValue(profile, out var b) ? b
             : Qwen4Files.TryGetValue(profile, out var q) ? q
             : profile;
+        var off = Offload(profile);
         string src = string.Join('|',
             "fallback",
             $"family={family}",
@@ -177,10 +187,20 @@ public static class Profiles
             $"kvunified={(slots <= 1 ? 1 : 0)}",
             $"spec={spec}",
             $"mmproj={(mmproj ? "on" : "off")}",
-            $"build={image}");
+            $"build={image}",
+            $"offload=ncmoe={off.Ncmoe}:cache={off.CacheMib}");
         byte[] hash = SHA1.HashData(Encoding.UTF8.GetBytes(src));
         return $"fallback-{family}-{Convert.ToHexString(hash).ToLowerInvariant()[..10]}";
     }
+
+    // Expert offload per tier, mirroring the launcher's per-profile flags.
+    // Only the 2x128K IQ4_XS tier needs it: without -ncmoe the KV for two
+    // 128K slots does not fit on the 24 GiB card.
+    private static (int Ncmoe, int CacheMib) Offload(string profile) => profile switch
+    {
+        "qwen4-iq4xs-2x128k" => (16, 2560),
+        _ => (0, 0),
+    };
 
     private static string EnvOr(string name, string fallback)
     {
@@ -195,7 +215,7 @@ public static class Profiles
             return EnvOr("MODEL_ROUTER_BONSAI_KV_TYPE",
                 profile == "bonsai-vision" ? "q8_0" : "q4_0");
         if (Family(profile) == "qwen4")
-            return profile == "qwen4-iq4xs-64k" ? "q8_0" : "q4_0";
+            return "q4_0";
         return profile is "gguf-range" or "gguf-vision" ? "q8_0" : "q4_0";
     }
 

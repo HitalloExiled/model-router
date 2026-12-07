@@ -17,36 +17,26 @@ public class EffortTests
         Assert.Equal("low", tier);
         Assert.Equal("suffix", origin);
     }
-    [Fact] public void BudgetConfigured() => Assert.Equal(1536, Effort.EffectiveBudget(1536, new JsonObject()));
-    [Fact] public void BudgetDynamic() => Assert.Equal(2560, Effort.EffectiveBudget(3072, new JsonObject { ["max_tokens"] = 4096 }));
-    [Fact] public void BudgetUnboundedDynamic() => Assert.Equal(2560, Effort.EffectiveBudget(null, new JsonObject { ["max_tokens"] = 4096 }));
     [Fact] public void HasToolContextTools() => Assert.True(Effort.HasToolContext(JsonNode.Parse("{\"tools\":[{\"type\":\"function\"}]}")));
     [Fact] public void HasToolContextToolRole() => Assert.True(Effort.HasToolContext(JsonNode.Parse("{\"messages\":[{\"role\":\"tool\",\"content\":\"ok\"}]}")));
-    [Fact] public void NormalizeLowInjectsBudget()
+    [Fact] public void NormalizeLowHasNoBudget()
     {
         var body = Encoding.UTF8.GetBytes("{\"model\":\"qwen3.8-gguf-max-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         Assert.Equal("gguf-max", r.Profile);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
-        Assert.Equal(1536, (int)decoded["reasoning_budget_tokens"]!);
         Assert.Equal("low", (string)decoded["reasoning_effort"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.Null(decoded["reasoning_budget_message"]);
     }
-    [Fact] public void NormalizeBonsaiToolFloor()
+    [Fact] public void BonsaiToolLoopHasNoBudget()
     {
         var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
-        Assert.Equal(Effort.TOOL_BUDGET_FLOOR, (int)decoded["reasoning_budget_tokens"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.Null(decoded["reasoning_budget_message"]);
         Assert.True(r.Meta.ToolLoop);
-    }
-    [Fact] public void ToolBudgetFloorDefaultsTo4096()
-    {
-        Assert.Equal(4096, Effort.DEFAULT_TOOL_BUDGET_FLOOR);
-        Assert.Equal(4096, Effort.ParseToolBudgetFloor(null));
-        Assert.Equal(4096, Effort.ParseToolBudgetFloor(""));
-        Assert.Equal(4096, Effort.ParseToolBudgetFloor("0"));
-        Assert.Equal(4096, Effort.ParseToolBudgetFloor("nope"));
-        Assert.Equal(8192, Effort.ParseToolBudgetFloor("8192"));
     }
     [Fact] public void BonsaiLowKeepsMediumTemplate()
     {
@@ -54,7 +44,8 @@ public class EffortTests
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("medium", (string)decoded["reasoning_effort"]!);
-        Assert.Equal(1536, (int)decoded["reasoning_budget_tokens"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.Null(decoded["reasoning_budget_message"]);
     }
     [Fact] public void CompactionForcesNoneAndKeepsTools()
     {
@@ -69,6 +60,62 @@ public class EffortTests
         Assert.NotNull(decoded["tools"]);
         Assert.Equal("none", r.Meta.Effort);
         Assert.False(r.Meta.ToolLoop);
+    }
+    [Fact] public void Qwen4LowUsesLowTemplate()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq4xs-2x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        Assert.Equal("qwen4-iq4xs-2x128k", r.Profile);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("low", (string)decoded["reasoning_effort"]!);
+        // No token budget at all: 512/1536 hard-cropped real reasoning.
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        // The transition line is Bonsai-specific; Qwen4 leaked it as visible
+        // answer text when the budget re-armed mid-answer (2026-12-06).
+        Assert.Null(decoded["reasoning_budget_message"]);
+    }
+    [Fact] public void Qwen4HasNoBudgetCap()
+    {
+        // Even with a max_tokens there is no cap: any cap hard-crops
+        // reasoning mid-turn. The template effort is the only control.
+        foreach (var (alias, template) in new[]
+        {
+            ("qwen4-35b-a3b-iq4xs-2x128k-low", "low"),
+            ("qwen4-35b-a3b-iq4xs-2x128k-medium", "high"),
+            ("qwen4-35b-a3b-iq4xs-2x128k-high", "xhigh"),
+        })
+        {
+            var body = Encoding.UTF8.GetBytes(
+                "{\"model\":\"" + alias + "\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":8192}");
+            var r = Effort.Normalize("/v1/chat/completions", body);
+            var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+            Assert.Equal(template, (string)decoded["reasoning_effort"]!);
+            Assert.Null(decoded["reasoning_budget_tokens"]);
+            Assert.Null(decoded["reasoning_budget_message"]);
+        }
+    }
+    [Fact] public void Qwen4MediumMapsToHighTemplate()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("high", (string)decoded["reasoning_effort"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+    }
+    [Fact] public void Qwen4CompactionForcesNone()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-low\"," +
+            "\"messages\":[{\"role\":\"user\",\"content\":\"Summarize what was done in this conversation.\"}]," +
+            "\"tools\":[{\"type\":\"function\"}],\"reasoning_budget_tokens\":9999}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
+        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.NotNull(decoded["tools"]);
+        Assert.Equal("none", r.Meta.Effort);
     }
     [Fact] public void CompactionMarkerIsCaseInsensitive()
     {

@@ -21,6 +21,13 @@ public class ModelParserTests
     [InlineData("bonsai-2.5-27b-hexa64", "bonsai-hexa64", null)]
     [InlineData("bonsai-2.5-27b-hexa64-high", "bonsai-hexa64", "high")]
     [InlineData("bonsai-2.5-27b-octo64-xhigh", "bonsai-octo64", "xhigh")]
+    [InlineData("qwen4-35b-a3b-iq4xs-2x128k", "qwen4-iq4xs-2x128k", null)]
+    [InlineData("qwen4-35b-a3b-iq4xs-2x128k-high", "qwen4-iq4xs-2x128k", "high")]
+    [InlineData("qwen4-35b-a3b-iq4xs-64k", "qwen4-iq4xs-2x128k", null)]
+    [InlineData("qwen4-35b-a3b-iq3xxs-128k", "qwen4-iq3xxs-128k", null)]
+    [InlineData("qwen4-35b-a3b-iq3xxs-200k-low", "qwen4-iq3xxs-200k", "low")]
+    [InlineData("qwen4-35b-a3b-iq3xxs-256k", "qwen4-iq3xxs-256k", null)]
+    [InlineData("qwen4-35b-a3b-iq3xxs-256k-none", "qwen4-iq3xxs-256k", "none")]
     [InlineData("mystery-model", "gguf-range", null)]
     [InlineData("mystery-model-low", "gguf-range", "low")]
     public void Parse(string model, string profile, string? effort)

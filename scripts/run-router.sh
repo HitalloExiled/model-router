@@ -71,11 +71,14 @@ fi
 
 export MODEL_ROUTER_LLAMA_SERVE_SH="${MODEL_ROUTER_LLAMA_SERVE_SH:-$(stack gguf-stack)/serve-llama.sh}"
 export MODEL_ROUTER_BONSAI_SERVE_SH="${MODEL_ROUTER_BONSAI_SERVE_SH:-$(stack bonsai-stack)/serve-bonsai.sh}"
+export MODEL_ROUTER_QWEN4_SERVE_SH="${MODEL_ROUTER_QWEN4_SERVE_SH:-$(stack qwen4-stack)/serve-qwen4.sh}"
 # Artifact dirs and image names stay on the MODEL_ROUTER_* names they ship with:
 # the serve scripts in stacks/ read them.
 export MODEL_ROUTER_GGUF_DIR="${MODEL_ROUTER_GGUF_DIR:-$(stack gguf-stack)/models}"
 export MODEL_ROUTER_BONSAI_DIR="${MODEL_ROUTER_BONSAI_DIR:-$(stack bonsai-stack)/models}"
+export MODEL_ROUTER_QWEN4_DIR="${MODEL_ROUTER_QWEN4_DIR:-$(stack qwen4-stack)/models}"
 export MODEL_ROUTER_BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
+export MODEL_ROUTER_QWEN4_IMAGE="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 export MODEL_ROUTER_PORT="$port"
 export MODEL_ROUTER_BACKEND_PORT="$backend_port"
 export MODEL_ROUTER_IDLE_SEC="$idle"

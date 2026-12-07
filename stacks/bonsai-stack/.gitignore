@@ -1,0 +1,4 @@
+models/
+*.gguf
+slot-cache/
+experiment.env

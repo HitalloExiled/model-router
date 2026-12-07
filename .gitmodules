@@ -1,6 +1,3 @@
-[submodule "gguf-stack"]
-	path = stacks/gguf-stack
-	url = git@github.com:HitalloExiled/gguf-stack.git
-[submodule "bonsai-stack"]
-	path = stacks/bonsai-stack
-	url = git@github.com:HitalloExiled/bonsai-stack.git
+[submodule "prism-ml"]
+	path = external/prism-ml
+	url = https://github.com/PrismML-Eng/llama.cpp

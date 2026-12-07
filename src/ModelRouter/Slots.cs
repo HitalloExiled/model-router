@@ -54,6 +54,34 @@ public static class Slots
         return ids;
     }
 
+    // A failed save can leave a truncated dump behind. Discard it only when the
+    // attempt created or rewrote the file; a failure before the write starts
+    // must not destroy the previous good dump. Pure.
+    public static bool DiscardFailedSave(DateTime? beforeUtc, DateTime? afterUtc)
+        => afterUtc is not null && (beforeUtc is null || afterUtc > beforeUtc);
+
+    // A restore the server rejected as invalid (400) can never succeed for this
+    // geometry: a truncated/foreign dump or a KV that cannot hold it. Dropping
+    // it stops every boot from retrying the same broken file. 503/other
+    // transient failures keep the dump. Pure.
+    public static bool DiscardInvalidRestore(int statusCode) => statusCode == 400;
+
+    // Unlink a dump (or a failed/partial one). Returns false when there was
+    // nothing to delete or the unlink failed; never throws.
+    public static bool TryDelete(string dir, string name, Action<string>? log = null)
+    {
+        try
+        {
+            string path = Path.Combine(dir, name);
+            if (!File.Exists(path)) return false;
+            File.Delete(path);
+            log?.Invoke($"slot cache discarded {name}");
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
     // Decide which files to unlink to get under the cap (oldest first). Pure:
     // the caller does the unlink.
     public static List<string> PrunePlan(
@@ -73,6 +101,26 @@ public static class Slots
             total -= f.Size;
         }
         return plan;
+    }
+
+    // Cache footprint for /health: dump count and total bytes. Read-only and
+    // never throws; a missing dir is an empty cache, not an error.
+    public static (int Files, long Bytes) Summarize(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return (0, 0);
+            int files = 0;
+            long bytes = 0;
+            foreach (var path in Directory.GetFiles(dir, "*.bin"))
+            {
+                files++;
+                bytes += new FileInfo(path).Length;
+            }
+            return (files, bytes);
+        }
+        catch (IOException) { return (0, 0); }
+        catch (UnauthorizedAccessException) { return (0, 0); }
     }
 
     // Cap the cache dir, oldest first. Unlinking needs write on the directory,

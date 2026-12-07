@@ -98,13 +98,27 @@ the short-prompt figure: IQ4_XS 2×128K decodes ~84 t/s after a 120K prefill.
 A slot dump belongs to the exact boot geometry that produced it: weights file,
 number of slots, per-slot context, KV cache type, flash-attention, kv-unified,
 MTP/spec, mmproj and build. The launchers expose that identity as `--slot-key`
-(`serve-bonsai.sh --slot-key`, `serve-llama.sh --slot-key`); the router names
-each dump `<key>-slotN.bin`. A dump from a different geometry is ignored, so
-`duo200` and `quad128` sharing the same weights file no longer try to restore
-each other's 2-slot/4-slot state (which failed with `n_stream mismatch` and
-left the slot cold). `/health` reports `slots_restored`, `slot_key` and
-`last_restore_error`; the per-boot restore line is also appended to
-`~/.local/share/model-router/slot-restore.log`.
+(`serve-bonsai.sh --slot-key`, `serve-llama.sh --slot-key`,
+`serve-qwen4.sh --slot-key`); the router names each dump `<key>-slotN.bin`. A
+dump from a different geometry is ignored, so `duo200` and `quad128` sharing
+the same weights file no longer try to restore each other's 2-slot/4-slot
+state (which failed with `n_stream mismatch` and left the slot cold).
+
+A failed save can leave a truncated dump, and a dump the server rejects as
+invalid can never restore into that geometry. The router now deletes a partial
+dump only when the failed save touched it, and deletes a dump on restore `400`
+(transient `503`/`429` keep the file), so one bad file no longer leaves the
+slot cold on every boot. Successful saves and restores are logged.
+
+The cache is capped by `MODEL_ROUTER_SLOT_DISK_MIB` (default `32768`, 32 GiB).
+Pruning runs after a successful save: oldest dumps first, never the ones just
+saved. A cap hit during a long idle period is therefore not enforced until the
+next save; `ls -l` in `MODEL_ROUTER_SLOT_DIR` is the cheap manual check.
+
+`/health` reports `slots_restored`, `slot_key`, `last_restore_error`, the
+in-flight `active` count, `last_used`, `backend_since`, and the cache footprint
+(`slot_dir`, `slot_files`, `slot_bytes`); the per-boot restore line is also
+appended to `~/.local/share/model-router/slot-restore.log`.
 
 Stop the backend through the router, never with a bare `docker stop`:
 
@@ -114,7 +128,10 @@ scripts/stop-backend.sh            # POST /admin/backend/stop
 
 The handler drains in-flight streams, saves the warm slots and then stops the
 container. `docker stop` skips the save and forces a full re-prefill on the
-next boot.
+next boot. The service unit uses `KillMode=mixed` and `TimeoutStopSec=900`:
+systemd's SIGTERM reaches only the router, which saves first and then asks
+Docker to stop the backend (a control-group signal would kill llama-server
+mid-save and truncate the dump).
 
 A router process that only adopted an already-running backend (for example a
 second instance started for debugging) does **not** stop that backend when it

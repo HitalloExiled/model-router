@@ -69,7 +69,9 @@ public static class Profiles
         ["qwen4-iq4xs-2x128k", "qwen4-iq3xxs-128k", "qwen4-iq3xxs-200k",
          "qwen4-iq3xxs-256k"];
 
-    // Everything served by a llama.cpp-family image: budgets apply here.
+    // Everything served by a llama.cpp-family image. No family gets an injected
+    // reasoning budget (llama.cpp treats it as a hard sampler cap); effort is
+    // template-only, see Effort.
     public static readonly IReadOnlyCollection<string> LlamaAll;
 
     // Tiers that can carry a vision encoder (all of them ship or can load one).

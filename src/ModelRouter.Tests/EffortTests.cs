@@ -148,4 +148,20 @@ public class EffortTests
             "{\"role\":\"assistant\",\"content\":\"ok\"}," +
             "{\"role\":\"user\",\"content\":\"what is 17*24?\"}]}")));
     }
+
+    // The request log must show what effort actually happened, including a
+    // budget the client supplied (the router injects none).
+    [Fact] public void DescribeMetaForLog()
+    {
+        var meta = new Effort.EffortMeta("low", "header", "xhigh", "client", Style: true);
+        string? line = meta.Describe();
+        Assert.Equal("effort=low->xhigh origin=header budget=client style=on", line);
+        Assert.Contains("tool_loop=on",
+            (meta with { ToolLoop = true }).Describe());
+    }
+
+    [Fact] public void DescribeMetaIsNullWhenUntouched()
+    {
+        Assert.Null(new Effort.EffortMeta(null, null, null, null).Describe());
+    }
 }

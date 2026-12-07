@@ -4,7 +4,7 @@ using ModelRouter.Http;
 
 namespace ModelRouter.Chat;
 
-public sealed record ChatPlan(string? Profile, bool WantMmproj, byte[] Body);
+public sealed record ChatPlan(string? Profile, bool WantMmproj, byte[] Body, string? Effort = null);
 
 public sealed class ChatRequestProcessor
 {
@@ -16,6 +16,7 @@ public sealed class ChatRequestProcessor
 
         string? profile = null;
         bool wantMmproj = false;
+        string? effort = null;
         byte[] forwardBody = body;
         try
         {
@@ -26,6 +27,7 @@ public sealed class ChatRequestProcessor
             var norm = Effort.Normalize(path, body, route, profile);
             forwardBody = norm.NewBody;
             wantMmproj = route.WantMmproj || norm.WantMmproj;
+            effort = norm.Meta.Describe();
             if (needVision && Profiles.VisionCapable.Contains(profile))
                 wantMmproj = true;
         }
@@ -33,8 +35,9 @@ public sealed class ChatRequestProcessor
         {
             profile = null;
             wantMmproj = false;
+            effort = null;
             forwardBody = body;
         }
-        return new ChatPlan(profile, wantMmproj, forwardBody);
+        return new ChatPlan(profile, wantMmproj, forwardBody, effort);
     }
 }

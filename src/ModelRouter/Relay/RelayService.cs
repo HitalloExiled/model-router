@@ -18,7 +18,7 @@ public sealed class RelayService
     }
 
     public async Task RelayAsync(HttpContext ctx, string method, string path,
-        string? profile, bool wantMmproj, byte[]? body, bool retryable)
+        string? profile, bool wantMmproj, byte[]? body, bool retryable, string? effort = null)
     {
         long rid = Interlocked.Increment(ref _seq);
         var clock = Stopwatch.StartNew();
@@ -36,7 +36,8 @@ public sealed class RelayService
             Log($"[req {rid}] start fp={Gate.BodyHash(body)} "
                 + $"pfx={Gate.Short(Gate.PromptPrefixKey(decoded, profile))} "
                 + $"bytes={body.Length} msgs={msgs} est={(int)(body.Length / 3.5)} "
-                + $"profile={profile ?? "-"} model={model}");
+                + $"profile={profile ?? "-"} model={model}"
+                + (effort is null ? "" : $" {effort}"));
         }
         var begin = await _backend.BeginAsync(profile, wantMmproj);
         if (begin != BeginStatus.Ok)

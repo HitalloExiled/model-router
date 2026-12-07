@@ -50,12 +50,9 @@ ROUTER_BIN="${MODEL_ROUTER_BIN:-${ROOT_DIR}/src/ModelRouter/bin/Release/net11.0/
 
 BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
 
-ROUTER_PORT="${MODEL_ROUTER_PORT:-18089}"
+ROUTER_PORT="${MODEL_ROUTER_PORT:-18090}"
 BACKEND_PORT="${MODEL_ROUTER_BACKEND_PORT:-8080}"
 IDLE_SEC="${MODEL_ROUTER_IDLE_SEC:-21600}"
-
-UNIT_DIR="${HOME}/.config/systemd/user"
-UNIT_FILE="${UNIT_DIR}/model-router.net.service"
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -174,11 +171,20 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
 # ---------------------------------------------------------------------------
 log "Checking model artifacts..."
 
-GGUF_BASE="${GGUF_STACK}/models/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
-GGUF_MTP="${GGUF_STACK}/models/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
-GGUF_MM="${GGUF_STACK}/models/mmproj-Qwen3.8-27B-BF16.gguf"
-BONSAI_BASE="${BONSAI_STACK}/models/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
-BONSAI_MM="${BONSAI_STACK}/models/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+GGUF_DIR="${MODEL_ROUTER_GGUF_DIR:-${GGUF_STACK}/models}"
+BONSAI_DIR="${MODEL_ROUTER_BONSAI_DIR:-${BONSAI_STACK}/models}"
+QWEN4_DIR="${MODEL_ROUTER_QWEN4_DIR:-${QWEN4_STACK}/models}"
+GGUF_BASE="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
+GGUF_MTP="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
+GGUF_MM="${GGUF_DIR}/mmproj-Qwen3.8-27B-BF16.gguf"
+BONSAI_BASE="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
+BONSAI_MM="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+# Qwen4_DIR may be the quant root (UD-IQ4_XS/ below it) or a single quant dir.
+QWEN4_IQ4_DIR="${QWEN4_DIR}/UD-IQ4_XS"
+[[ -d "${QWEN4_IQ4_DIR}" ]] || QWEN4_IQ4_DIR="${QWEN4_DIR}"
+QWEN4_IQ4="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+QWEN4_ENGRAM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+QWEN4_MM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-mmproj-F16.gguf"
 
 MISSING=0
 missing() {
@@ -190,12 +196,15 @@ missing() {
 [[ -f "${GGUF_MM}" ]] || missing "GGUF vision projector" "${GGUF_MM}"
 [[ -f "${BONSAI_BASE}" ]] || missing "Bonsai ternary weights" "${BONSAI_BASE}"
 [[ -f "${BONSAI_MM}" ]] || missing "Bonsai vision projector" "${BONSAI_MM}"
+[[ -f "${QWEN4_IQ4}" ]] || missing "Qwen4 IQ4_XS body" "${QWEN4_IQ4}"
+[[ -f "${QWEN4_ENGRAM}" ]] || missing "Qwen4 Engram shard" "${QWEN4_ENGRAM}"
+[[ -f "${QWEN4_MM}" ]] || missing "Qwen4 vision projector" "${QWEN4_MM}"
 
 if [[ "${MISSING}" -eq 1 ]]; then
   printf '\n' >&2
-  printf 'Download the missing artifacts (~40 GB for both stacks):\n' >&2
+  printf 'Download the missing artifacts (~81 GB for the three stacks):\n' >&2
   printf '  %s/scripts/download-models.sh all\n' "${ROOT_DIR}" >&2
-  printf '  # or one stack: gguf | bonsai\n' >&2
+  printf '  # or one stack: gguf | bonsai | qwen4\n' >&2
 fi
 
 # ---------------------------------------------------------------------------
@@ -206,37 +215,14 @@ if [[ ! -x "${ROUTER_BIN}" ]]; then
   bash "${SCRIPT_DIR}/build-router.sh"
 fi
 
+# Single source of truth for the unit (setup-service.sh): it owns the
+# ExecStart, the KillMode/TimeoutStopSec shutdown contract and the qwen4 env.
+# Keeping a second heredoc here is what let the installed unit drift.
 log "Installing systemd user unit: model-router.net.service"
-mkdir -p "${UNIT_DIR}"
-
-cat > "${UNIT_FILE}" <<UNIT
-[Unit]
-Description=Model router (.NET 11) — :18090
-
-[Service]
-Type=simple
-WorkingDirectory=${ROOT_DIR}
-ExecStart=${ROUTER_BIN}
-Environment=MODEL_ROUTER_LLAMA_SERVE_SH=${GGUF_STACK}/serve-llama.sh
-Environment=MODEL_ROUTER_BONSAI_SERVE_SH=${BONSAI_STACK}/serve-bonsai.sh
-Environment=MODEL_ROUTER_QWEN4_SERVE_SH=${QWEN4_STACK}/serve-qwen4.sh
-Environment=MODEL_ROUTER_BONSAI_IMAGE=${BONSAI_IMAGE}
-Environment=MODEL_ROUTER_QWEN4_IMAGE=${QWEN4_IMAGE}
-Environment=MODEL_ROUTER_PORT=${ROUTER_PORT}
-Environment=MODEL_ROUTER_BACKEND_PORT=${BACKEND_PORT}
-Environment=MODEL_ROUTER_IDLE_SEC=${IDLE_SEC}
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=default.target
-UNIT
-
-systemctl --user daemon-reload
-systemctl --user enable model-router.net.service
-# restart, not `enable --now`: on a re-run the unit file changed (new env) and
-# an already-active service would keep the old environment.
-systemctl --user restart model-router.net.service
+export MODEL_ROUTER_BONSAI_IMAGE="${BONSAI_IMAGE}"
+export MODEL_ROUTER_QWEN4_IMAGE="${QWEN4_IMAGE}"
+bash "${SCRIPT_DIR}/setup-service.sh" \
+  --port "${ROUTER_PORT}" --backend-port "${BACKEND_PORT}" --idle "${IDLE_SEC}"
 
 # ---------------------------------------------------------------------------
 # 5. Wait for router to be healthy
@@ -259,9 +245,9 @@ done
 # 5b. Validate stacks
 # ---------------------------------------------------------------------------
 log "Running stack validation checks..."
-bash "${ROOT_DIR}/check.sh" 2>&1 | tail -1
 bash "${GGUF_STACK}/check.sh" 2>&1 | tail -1
 bash "${BONSAI_STACK}/check.sh" 2>&1 | tail -1
+bash "${QWEN4_STACK}/check.sh" 2>&1 | tail -1
 
 # ---------------------------------------------------------------------------
 # 6. Report

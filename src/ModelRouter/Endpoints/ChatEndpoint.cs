@@ -9,6 +9,6 @@ public static class ChatEndpoint
     {
         string path = ctx.Request.Path.Value ?? "/v1/chat/completions";
         var plan = await processor.ProcessAsync(path, ctx.Request);
-        await relay.RelayAsync(ctx, "POST", path, plan.Profile, plan.WantMmproj, plan.Body, true);
+        await relay.RelayAsync(ctx, "POST", path, plan.Profile, plan.WantMmproj, plan.Body, true, plan.Effort);
     }
 }

@@ -35,7 +35,28 @@ public static class Effort
         string? Template,
         object? Budget,
         bool ToolLoop = false,
-        bool Style = false);
+        bool Style = false)
+    {
+        // One-line decision for the request log: what the client asked for,
+        // which template was applied, where the budget came from and whether
+        // the style/tool-loop tweaks fired. Null when effort was not touched,
+        // so a plain request does not grow a meaningless tag.
+        public string? Describe()
+        {
+            if (Effort is null && Template is null && !Style && !ToolLoop)
+                return null;
+            var parts = new List<string>
+            {
+                $"effort={Effort ?? "none"}"
+                    + (Template is not null && Template != Effort ? $"->{Template}" : ""),
+                $"origin={Origin ?? "-"}",
+                $"budget={Budget?.ToString() ?? "none"}",
+            };
+            if (Style) parts.Add("style=on");
+            if (ToolLoop) parts.Add("tool_loop=on");
+            return string.Join(" ", parts);
+        }
+    }
 
     // Backend family -> {tier: template reasoning_effort}. No tier carries a
     // token budget: the cap is what hard-cropped reasoning (qwen4 512/1536) and

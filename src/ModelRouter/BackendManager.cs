@@ -84,7 +84,7 @@ public sealed class BackendManager : IAsyncDisposable
         "MODEL_ROUTER_QWEN4_IMAGE") ?? Profiles.DefaultQwen4Image;
 
     public static readonly int RouterPort =
-        int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_PORT") ?? "18089");
+        int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_PORT") ?? "18090");
     public static readonly int BackendPort =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_BACKEND_PORT") ?? "8080");
     public static readonly int IdleSec =
@@ -147,6 +147,7 @@ public sealed class BackendManager : IAsyncDisposable
     private string? _lastRestoreError;
     private int _busy;
     private long _lastUsedTicks;
+    private long _backendSinceTicks;
     private int _active;
     private HttpClient? _http;
     private HttpClient? _slotHttp;
@@ -154,9 +155,17 @@ public sealed class BackendManager : IAsyncDisposable
     public string? Profile => _profile;
     public bool ProfileMmproj => _profileMmproj;
     public bool Busy => Volatile.Read(ref _busy) != 0;
+    public int Active => Volatile.Read(ref _active);
     public int SlotsRestored => Volatile.Read(ref _slotsRestored);
     public string? LastRestoreKey => Volatile.Read(ref _lastRestoreKey);
     public string? LastRestoreError => Volatile.Read(ref _lastRestoreError);
+
+    // 0 ticks means "never": the process booted but no request/backend yet.
+    public DateTime? LastUsedUtc => FromTicks(Interlocked.Read(ref _lastUsedTicks));
+    public DateTime? BackendSince => FromTicks(Interlocked.Read(ref _backendSinceTicks));
+
+    private static DateTime? FromTicks(long ticks)
+        => ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc);
 
     // Read without the lock: a tier swap holds it while it waits for the
     // in-flight requests, so EndAsync must never need it.
@@ -238,6 +247,7 @@ public sealed class BackendManager : IAsyncDisposable
         _profile = null;
         _profileMmproj = false;
         Volatile.Write(ref _adopted, 0);
+        Interlocked.Exchange(ref _backendSinceTicks, 0);
         PrefixCache.Clear();
     }
 
@@ -372,6 +382,7 @@ public sealed class BackendManager : IAsyncDisposable
                 _profile = profile;
                 _profileMmproj = wantMmproj;
                 Volatile.Write(ref _adopted, 0);
+                Interlocked.Exchange(ref _backendSinceTicks, DateTime.UtcNow.Ticks);
                 Log($"profile {profile} listening");
                 await RestoreSlotCacheAsync(profile, wantMmproj);
                 return true;
@@ -606,7 +617,15 @@ public sealed class BackendManager : IAsyncDisposable
             var slots = Slots.ToSave(infos);
             if (slots.Count == 0 || profile is null || !Profiles.ProfilesSet.Contains(profile))
                 return;
-            Directory.CreateDirectory(SlotDir);
+            // The cache dir normally exists. On the NTFS/FUSE drive a shutdown-time
+            // mkdir can fail transiently with "access denied" even though the
+            // directory is there (2026-12-06 19:45), which used to abort the
+            // save; only a missing, uncreatable dir is fatal.
+            try { Directory.CreateDirectory(SlotDir); }
+            catch (Exception e) when (Directory.Exists(SlotDir))
+            {
+                Log($"slot cache mkdir failed ({e.Message}); saving to the existing dir");
+            }
             long free = FreeBytes(SlotDir);
             if (free < 8L * 1024 * 1024 * 1024)
             {
@@ -618,10 +637,18 @@ public sealed class BackendManager : IAsyncDisposable
             foreach (var sid in slots)
             {
                 string name = Slots.FileName(key, sid);
-                var (ok, raw) = await SlotActionAsync("save", sid, name);
+                string path = Path.Combine(SlotDir, name);
+                DateTime? before = FileMtimeUtc(path);
+                var (ok, _, raw) = await SlotActionAsync("save", sid, name);
                 if (!ok)
                 {
                     Log($"slot {sid} save failed: {Preview(raw)}");
+                    // A failed save can leave a truncated dump; drop it so the
+                    // next boot does not restore garbage. Only when this attempt
+                    // touched the file: a failure before the write must keep the
+                    // previous good dump.
+                    if (Slots.DiscardFailedSave(before, FileMtimeUtc(path)))
+                        Slots.TryDelete(SlotDir, name, msg => Log(msg));
                     continue;
                 }
                 kept.Add(name);
@@ -676,12 +703,21 @@ public sealed class BackendManager : IAsyncDisposable
             string? error = null;
             foreach (var (sid, name) in candidates)
             {
-                var (ok, raw) = await SlotActionAsync("restore", sid, name);
-                if (ok) restored++;
+                var (ok, status, raw) = await SlotActionAsync("restore", sid, name);
+                if (ok)
+                {
+                    restored++;
+                    Log($"slot {sid} restored from {name}");
+                }
                 else
                 {
                     error = $"slot {sid}: {Preview(raw)}";
                     Log($"slot {sid} restore failed: {Preview(raw)}");
+                    // 400 means the dump is truncated/foreign or the KV cannot
+                    // hold it: it can never restore into this geometry, so drop
+                    // it instead of failing the same way on every boot.
+                    if (Slots.DiscardInvalidRestore(status))
+                        Slots.TryDelete(SlotDir, name, msg => Log(msg));
                 }
             }
             Volatile.Write(ref _slotsRestored, restored);
@@ -757,7 +793,8 @@ public sealed class BackendManager : IAsyncDisposable
         && !s.Contains('/') && !s.Contains('\\') && !s.Contains("..")
         && !s.Contains(' ') && s.Contains('-');
 
-    private async Task<(bool Ok, byte[] Raw)> SlotActionAsync(string action, int slotId, string filename)
+    private async Task<(bool Ok, int Status, byte[] Raw)> SlotActionAsync(
+        string action, int slotId, string filename)
     {
         try
         {
@@ -770,11 +807,12 @@ public sealed class BackendManager : IAsyncDisposable
             using var resp = await SlotHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             using var stream = await resp.Content.ReadAsStreamAsync();
             var raw = await ReadUpToAsync(stream, 65536);
-            return (resp.StatusCode == System.Net.HttpStatusCode.OK, raw);
+            int status = (int)resp.StatusCode;
+            return (resp.StatusCode == System.Net.HttpStatusCode.OK, status, raw);
         }
         catch
         {
-            return (false, Array.Empty<byte>());
+            return (false, 0, Array.Empty<byte>());
         }
     }
 
@@ -794,6 +832,7 @@ public sealed class BackendManager : IAsyncDisposable
             _profile = prof;
             _profileMmproj = args.Contains("mmproj");
             Volatile.Write(ref _adopted, 1);
+            Interlocked.Exchange(ref _backendSinceTicks, DateTime.UtcNow.Ticks);
             // Adoption happens at startup: without this the idle watcher sees a
             // last use from 1970 and unloads the fresh backend 30 s later.
             LastUsed = DateTime.UtcNow;
@@ -871,6 +910,21 @@ public sealed class BackendManager : IAsyncDisposable
             total += toCopy;
         }
         return ms.ToArray();
+    }
+
+    // null when the file does not exist (or cannot be inspected), so a failed
+    // save can tell "no dump yet" from "a previous good dump".
+    private static DateTime? FileMtimeUtc(string path)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            return fi.Exists ? fi.LastWriteTimeUtc : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static long FreeBytes(string dir)

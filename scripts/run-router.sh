@@ -33,7 +33,7 @@ stack() {
   printf '%s' "$parent/$1"
 }
 
-port="${MODEL_ROUTER_PORT:-18089}"
+port="${MODEL_ROUTER_PORT:-18090}"
 backend_port="${MODEL_ROUTER_BACKEND_PORT:-8080}"
 idle="${MODEL_ROUTER_IDLE_SEC:-21600}"
 

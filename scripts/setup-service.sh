@@ -59,6 +59,11 @@ Description=Model router (.NET 11) — :${PORT}
 
 [Service]
 Type=simple
+# KillMode=mixed: SIGTERM only reaches the router. The router saves the warm
+# slots and then stops the container itself; control-group would also signal
+# the `docker run` client, killing llama-server mid-save and truncating dumps.
+KillMode=mixed
+TimeoutStopSec=900
 WorkingDirectory=${ROOT_DIR}
 ExecStart=${EXEC_START}
 Environment=MODEL_ROUTER_PORT=${PORT}

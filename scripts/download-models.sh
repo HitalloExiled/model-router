@@ -7,14 +7,15 @@
 # with curl -C -, so re-running after an interruption is safe.
 #
 # Usage:
-#   scripts/download-models.sh [gguf|bonsai|all]
+#   scripts/download-models.sh [gguf|bonsai|qwen4|all]
 #
-#   gguf          IQ3_S base + MTP + mmproj      (~24 GB)
-#   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj (~6.9 GB, ternary)
-#   all           gguf + bonsai (default)
+#   gguf          IQ3_S base + MTP + mmproj            (~24 GB)
+#   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj       (~6.9 GB, ternary)
+#   qwen4         Qwen4 IQ4_XS + IQ3_XXS + mmproj      (~50 GB, Engram shared)
+#   all           gguf + bonsai + qwen4 (default)
 #
-# Disk needed for `all`: ~31 GB.
-# MODEL_ROUTER_GGUF_DIR / MODEL_ROUTER_BONSAI_DIR
+# Disk needed for `all`: ~81 GB.
+# MODEL_ROUTER_GGUF_DIR / MODEL_ROUTER_BONSAI_DIR / MODEL_ROUTER_QWEN4_DIR
 # override a stack individually (the names the serve scripts read); on a machine
 # that keeps them elsewhere they come from the gitignored .env at the repo root.
 set -euo pipefail
@@ -36,6 +37,7 @@ stack() {
 
 gguf_dir="${MODEL_ROUTER_GGUF_DIR:-$(stack gguf-stack)/models}"
 bonsai_dir="${MODEL_ROUTER_BONSAI_DIR:-$(stack bonsai-stack)/models}"
+qwen4_dir="${MODEL_ROUTER_QWEN4_DIR:-$(stack qwen4-stack)/models}"
 
 fetch() {  # fetch <url> <dest> <label> [bytes]
   local url="$1" dest="$2" label="$3" size="${4:-}"
@@ -89,15 +91,49 @@ get_bonsai() {
     "Bonsai 2.5 27B mmproj Q8_0 (~0.59 GiB)"
 }
 
+get_qwen4() {
+  # Unsloth Dynamic v3.1. Each quant is two shards: part 1 is the GPU body and
+  # part 2 is the Engram (per_layer_token_embd), kept on CPU by the launcher.
+  # The Engram shard is byte-identical across quants (same SHA-256, checked
+  # 2026-12-07), so it is downloaded once and hardlinked: 11.5 GB saved. The
+  # vision projector lives at the repo root as mmproj-F16.gguf and is saved
+  # under the name the launcher looks for in each quant dir.
+  local repo="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main"
+  local iq4="$qwen4_dir/UD-IQ4_XS"
+  local iq3="$qwen4_dir/UD-IQ3_XXS"
+  mkdir -p -- "$iq4" "$iq3"
+
+  fetch "$repo/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
+    "$iq4/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
+    "Qwen4 35B-A3B UD-IQ4_XS body, part 1/2 (~20.5 GB)" 20516282464
+  fetch "$repo/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" \
+    "$iq4/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" \
+    "Qwen4 35B-A3B Engram, part 2/2 (~11.5 GB, shared)" 11520258240
+  fetch "$repo/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" \
+    "$iq3/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" \
+    "Qwen4 35B-A3B UD-IQ3_XXS body, part 1/2 (~17.2 GB)" 17214963808
+  fetch "$repo/mmproj-F16.gguf" \
+    "$iq4/Qwen4-35B-A3B-mmproj-F16.gguf" \
+    "Qwen4 35B-A3B mmproj F16 (~0.86 GB, shared)" 899283200
+
+  # Hardlinks: the same bytes in both quant dirs without a second copy.
+  ln -f -- "$iq4/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" \
+    "$iq3/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf"
+  ln -f -- "$iq4/Qwen4-35B-A3B-mmproj-F16.gguf" \
+    "$iq3/Qwen4-35B-A3B-mmproj-F16.gguf"
+  printf '    ok: Engram + mmproj hardlinked into %s\n' "$iq3"
+}
+
 what="${1:-all}"
 case "$what" in
   gguf)          get_gguf ;;
   bonsai)        get_bonsai ;;
-  all)           get_gguf; get_bonsai ;;
-  -h|--help)     sed -n '2,18p' "$0"; exit 0 ;;
-  *) printf 'Unknown target: %s (want gguf|bonsai|all)\n' "$what" >&2
+  qwen4)         get_qwen4 ;;
+  all)           get_gguf; get_bonsai; get_qwen4 ;;
+  -h|--help)     sed -n '2,20p' "$0"; exit 0 ;;
+  *) printf 'Unknown target: %s (want gguf|bonsai|qwen4|all)\n' "$what" >&2
      exit 1 ;;
 esac
 
 printf '\nArtifacts:\n'
-du -sh -- "$gguf_dir" "$bonsai_dir" 2>/dev/null || true
+du -sh -- "$gguf_dir" "$bonsai_dir" "$qwen4_dir" 2>/dev/null || true

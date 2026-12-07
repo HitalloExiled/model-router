@@ -8,7 +8,7 @@
 # Usage: probe-exclusive.sh [--router URL] [--first MODEL] [--second MODEL]
 set -euo pipefail
 
-router="${MODEL_ROUTER_URL:-http://127.0.0.1:18089/v1}"
+router="${MODEL_ROUTER_URL:-http://127.0.0.1:18090/v1}"
 first="qwen3.8-gguf-range"
 second="bonsai-2.5-27b-quad128"
 

@@ -7,7 +7,7 @@ on an RTX 4090, via Docker. Companion to `gguf-stack` (stock llama.cpp) and
 
 - `serve-bonsai.sh` — profiles max/duo256/duo200/trio256/trio200/duo128/quad128/penta128/hexa128/hexa64/octo64/vision, VRAM pre-flight gate
 - `Dockerfile` — PrismML llama.cpp fork build (CUDA sm_89), labelled `org.prismml.ternary`
-- `llama.cpp/` — PrismML fork submodule at `prism-b12232-f702476` + 30 commits (`43f31f4`, the gitlink is the pin)
+- `external/prism-ml/` (repo root) — PrismML fork submodule at `prism-b12232-f702476` + 30 commits (`43f31f4`, the gitlink is the pin)
 - `models/` — local `.gguf` artifacts (git-ignored)
 
 ## Why a separate stack
@@ -197,10 +197,11 @@ run: it was conditional on the speed/memory gates, and decode missed the
 ## Setup
 
 ```bash
-# 1. runtime image, built from the pinned fork submodule (no network, no /tmp)
-git submodule update --init --recursive          # inside the model-router clone
-docker build -f Dockerfile \
-    --build-arg PRISM_TAG="$(git -C llama.cpp describe --tags)" \
+# 1. runtime image, built from the pinned fork submodule (no network)
+#    run from the model-router repo root: the context must contain the fork.
+git submodule update --init external/prism-ml
+docker build -f stacks/bonsai-stack/Dockerfile \
+    --build-arg PRISM_TAG="$(git -C external/prism-ml describe --tags)" \
     -t bonsai-llama-4090:sm89 .
 
 # 2. ternary weights (6.23 GB, MTP head included, + 0.63 GB mmproj)
@@ -212,7 +213,7 @@ hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF \
 ## Runtime pin
 
 The submodule gitlink points at **`43f31f4`** (2026-11-26), 30 commits after
-the release tag **`prism-b12232-f702476`**: `git -C llama.cpp describe --tags`
+the release tag **`prism-b12232-f702476`**: `git -C external/prism-ml describe --tags`
 prints `prism-b12232-f702476-30-g43f31f400`. That head is where the PTQ1_0
 L2 prefetch for Ada (the 4090), the GQA-6 prefill flash-attention path and the
 `pq2_0m` CUDA kernels landed. The image label `org.prismml.tag` and `--version`
@@ -232,10 +233,11 @@ are older than the PTQ1_0 pack: `v0.0.2-prism` does not even contain
 `GGML_TYPE_PTQ1_0`, so it cannot load this model. The `prism-b*` tags are the
 actual release line.
 
-`llama.cpp/` is a submodule of this stack; **its gitlink is the pin**. Restore
-it with `git submodule update --init --recursive` and the image rebuilds from
-the exact same tree, offline. To move the pin, check out another `prism-b*`
-tag inside `llama.cpp`, rebuild, and commit the new gitlink — nothing else in
-this repo stores a commit.
+`external/prism-ml/` is the only submodule of the model-router repo; **its
+gitlink is the pin**. Restore it with
+`git submodule update --init external/prism-ml` and the image rebuilds from the
+exact same tree, offline. To move the pin, check out another `prism-b*` tag
+inside `external/prism-ml`, rebuild, and commit the new gitlink — nothing else
+in this repo stores a commit.
 
 Run `./check.sh` to validate.

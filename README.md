@@ -12,7 +12,8 @@ Makefile
 scripts/                 build/run/setup/download launchers
 src/ModelRouter/         router (Program.cs + pure logic + BackendManager)
 src/ModelRouter.Tests/   xUnit v3 unit tests
-stacks/                  gguf-stack / bonsai-stack submodules; qwen4-stack plain
+stacks/                  gguf-stack / bonsai-stack / qwen4-stack (plain dirs)
+external/prism-ml/       PrismML llama.cpp fork (only submodule; Bonsai runtime)
 probes/                  .NET file-based apps (effort, cache-reuse, parallel,
                          prefill-bench, prefill-probe, slot-persist, e2e)
 ```
@@ -43,8 +44,9 @@ directly.
 The service is configured by `scripts/setup-service.sh`; it points
 `MODEL_ROUTER_DIR` at the repo root and runs the AOT binary from
 `src/ModelRouter/bin/Release/net11.0/linux-x64/publish/`. The stacks under
-`stacks/` are SSH-pinned submodules: `git submodule update --init` before the
-first `make setup` on a fresh clone.
+`stacks/` are plain directories (absorbed into this repo, history included).
+The only submodule is the PrismML fork: `git submodule update --init
+external/prism-ml` before the first `make setup` on a fresh clone.
 
 Model artifacts and the slot cache (warm KV state, several GB) default to the
 repo: the stack launchers read `<repo>/stacks/<stack>/models` and the router
@@ -68,8 +70,8 @@ path and anything already exported wins.
 
 ## Qwen4-35B-A3B tiers
 
-`qwen4-stack/serve-qwen4.sh` boots the Unsloth UD quants (plain stack, no
-submodule). The 11.5 GB Engram shard stays in host RAM via
+`qwen4-stack/serve-qwen4.sh` boots the Unsloth UD quants (plain stack). The
+11.5 GB Engram shard stays in host RAM via
 `-ot per_layer_token_embd=CPU -lm mmap -lzm on`; the MTP head is embedded in
 the GGUF, so no sidecar is needed.
 

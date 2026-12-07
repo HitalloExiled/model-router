@@ -11,7 +11,7 @@
 # --no-start     write the unit and enable it, but do not start/restart now
 #
 # The .NET router and the stacks live in the same checkout (RouterDir);
-# MODEL_ROUTER_MAIN_DIR overrides it (e.g. a worktree with no submodules).
+# MODEL_ROUTER_MAIN_DIR overrides it (e.g. a worktree without external/prism-ml).
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

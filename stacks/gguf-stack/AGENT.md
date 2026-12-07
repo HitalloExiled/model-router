@@ -6,7 +6,8 @@ Guidance for coding agents working in this repository.
 
 - Tag system milestones with annotated semver tags: `vMAJOR.MINOR.PATCH`.
 - `MINOR`: behavior or launcher change. `PATCH`: backward-compatible fix.
-- Tag `gguf-stack` alongside `model-router` for the same system milestone.
+- Tag `model-router` for each system milestone: the stacks (gguf, bonsai,
+  qwen4) are part of this repo now.
 - Never move or reuse a published tag. Push tags explicitly:
   `git push origin vX.Y.Z`.
 - Run `./check.sh` before tagging.

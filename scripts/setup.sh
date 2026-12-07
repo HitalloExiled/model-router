@@ -6,7 +6,7 @@
 #   1. Checks prerequisites (docker, nvidia-smi, nvidia-docker runtime).
 #   2. Ensures Docker images for both stacks:
 #        ghcr.io/ggml-org/llama.cpp:server-cuda  (pulled from ghcr.io)
-#        bonsai-llama-4090:sm89               (built from bonsai-stack/llama.cpp submodule)
+#        bonsai-llama-4090:sm89               (built from external/prism-ml submodule)
 #   3. Checks model artifacts for both stacks (see scripts/download-models.sh).
 #   4. Installs systemd user unit: model-router.net.service
 #   5. Starts/enables the router so model serving works on demand.
@@ -32,7 +32,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 PARENT_DIR="$(cd -- "${ROOT_DIR}/.." && pwd)"
 
-# Stacks are git submodules (inside ROOT_DIR); fall back to sibling checkouts.
+# Stacks are plain directories in ROOT_DIR/stacks; fall back to sibling checkouts.
 resolve_stack() {
   local d
   for d in "${ROOT_DIR}/stacks/$1" "${ROOT_DIR}/$1" "${PARENT_DIR}/$1" "${PARENT_DIR}/model-router/$1"; do
@@ -141,25 +141,27 @@ if ! docker image inspect "${QWEN4_IMAGE}" >/dev/null 2>&1; then
   docker pull "${QWEN4_IMAGE}"
 fi
 
-# Bonsai: PrismML fork of llama.cpp, built from the submodule at the tagged
-# gitlink. Stock llama.cpp cannot load the ternary packs and would emit
-# garbage, so the label gate below is mandatory, not cosmetic.
+# Bonsai: PrismML fork of llama.cpp, built from the external/prism-ml
+# submodule at the tagged gitlink. Stock llama.cpp cannot load the ternary
+# packs and would emit garbage, so the label gate below is mandatory.
 if ! docker image inspect "${BONSAI_IMAGE}" >/dev/null 2>&1; then
-  if [[ ! -f "${BONSAI_STACK}/llama.cpp/CMakeLists.txt" ]]; then
-    printf 'error: bonsai-stack/llama.cpp submodule is not initialized\n' >&2
-    printf '       Run: git -C %s submodule update --init --recursive\n' "${ROOT_DIR}" >&2
+  if [[ ! -f "${ROOT_DIR}/external/prism-ml/CMakeLists.txt" ]]; then
+    printf 'error: external/prism-ml submodule is not initialized\n' >&2
+    printf '       Run: git -C %s submodule update --init external/prism-ml\n' "${ROOT_DIR}" >&2
     exit 1
   fi
-  bonsai_tag="$(git -C "${BONSAI_STACK}/llama.cpp" describe --tags --exact-match 2>/dev/null || printf 'unknown')"
-  log "Building ${BONSAI_IMAGE} from bonsai-stack/llama.cpp (${bonsai_tag}, ~4 min)..."
-  ( cd "${BONSAI_STACK}" && docker build -f Dockerfile \
+  bonsai_tag="$(git -C "${ROOT_DIR}/external/prism-ml" describe --tags 2>/dev/null || printf 'unknown')"
+  log "Building ${BONSAI_IMAGE} from external/prism-ml (${bonsai_tag}, ~4 min)..."
+  # The Dockerfile lives in stacks/ but the context is the repo root so that
+  # COPY external/prism-ml/ sees the fork (see the root .dockerignore).
+  ( cd "${ROOT_DIR}" && docker build -f "${BONSAI_STACK}/Dockerfile" \
       --build-arg PRISM_TAG="${bonsai_tag}" -t "${BONSAI_IMAGE}" . )
 fi
 if [[ -z "$(docker image inspect \
     -f '{{ index .Config.Labels "org.prismml.ternary" }}' \
     "${BONSAI_IMAGE}" 2>/dev/null)" ]]; then
   printf 'error: %s is not a PrismML ternary build\n' "${BONSAI_IMAGE}" >&2
-  printf '       Stock llama.cpp mis-loads PTQ1_0/PQ2_0; rebuild it from bonsai-stack/.\n' >&2
+  printf '       Stock llama.cpp mis-loads PTQ1_0/PQ2_0; rebuild it from external/prism-ml.\n' >&2
   exit 1
 fi
 

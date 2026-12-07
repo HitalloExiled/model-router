@@ -4,14 +4,16 @@
 # unknown types and silently mis-loads legacy Q2_0, emitting garbage. The
 # org.prismml.ternary label below is what serve-bonsai.sh gates on.
 #
-# The fork is the `llama.cpp/` submodule of this repo: its gitlink IS the pin,
-# so `git submodule update --init` restores the exact tree and the build needs
-# no network. Nothing here hard-codes a commit; the tag is only stamped into
-# the image for provenance, and it is read from the gitlink at build time:
-#   docker build -f Dockerfile \
-#     --build-arg PRISM_TAG="$(git -C llama.cpp describe --tags --exact-match)" \
+# The fork is the `external/prism-ml/` submodule of the model-router repo: its
+# gitlink IS the pin, so `git submodule update --init external/prism-ml`
+# restores the exact tree and the build needs no network. Nothing here
+# hard-codes a commit; the tag is only stamped into the image for provenance,
+# read from the gitlink at build time. Build from the repo root, because the
+# context must contain external/prism-ml/:
+#   docker build -f stacks/bonsai-stack/Dockerfile \
+#     --build-arg PRISM_TAG="$(git -C external/prism-ml describe --tags)" \
 #     -t bonsai-llama-4090:sm89 .
-# (from bonsai-stack/; models/ is excluded by .dockerignore)
+# (models/, slot-cache/ and .git dirs are excluded by the root .dockerignore)
 ARG CUDA_VERSION=13.1.2
 ARG UBUNTU_VERSION=ubuntu24.04
 
@@ -23,7 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY llama.cpp/ /src/
+COPY external/prism-ml/ /src/
 RUN cmake -S /src -B /build \
         -DCMAKE_BUILD_TYPE=Release \
         -DGGML_CUDA=ON \

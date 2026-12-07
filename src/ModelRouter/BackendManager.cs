@@ -45,9 +45,9 @@ public sealed class BackendManager : IAsyncDisposable
 
     private static string ResolveStackDir(string name)
     {
-        // New layout: <RouterDir>/stacks/<name>; fall back to the legacy
-        // <RouterDir>/<name> (e.g. an uninitialized stacks/ in a worktree)
-        // and then a sibling checkout (~/Projetos/My/<name>).
+        // Layout: <RouterDir>/stacks/<name>; fall back to the legacy
+        // <RouterDir>/<name> (e.g. an empty stacks/ in a worktree) and then a
+        // sibling checkout (~/Projetos/My/<name>).
         var inside = Path.Combine(RouterDir, "stacks", name);
         if (Directory.Exists(inside) && Directory.EnumerateFileSystemEntries(inside).Any())
             return inside;

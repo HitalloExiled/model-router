@@ -41,7 +41,7 @@ export LC_ALL=C LC_NUMERIC=C
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 gguf_dir_default="$root/models"
-# Fork build from the llama.cpp/ submodule (pin 43f31f4, 30 commits past the
+# Fork build from the external/prism-ml submodule (pin 43f31f4, 30 commits past the
 # prism-b12232 tag; first tag with the MTP (draft-mtp) preset was b12128). Never
 # point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
 # silently and returns garbage.

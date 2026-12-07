@@ -53,6 +53,9 @@ else
 fi
 
 unit() {
+  # The heredoc below is intentionally unquoted so ${PORT}, ${ROOT_DIR}, etc.
+  # expand. Never put a backtick or $(...) in the body: the shell would run it
+  # right here while generating the unit instead of writing it to the file.
   cat <<UNIT
 [Unit]
 Description=Model router (.NET 11) — :${PORT}
@@ -61,7 +64,7 @@ Description=Model router (.NET 11) — :${PORT}
 Type=simple
 # KillMode=mixed: SIGTERM only reaches the router. The router saves the warm
 # slots and then stops the container itself; control-group would also signal
-# the `docker run` client, killing llama-server mid-save and truncating dumps.
+# the docker run client, killing llama-server mid-save and truncating dumps.
 KillMode=mixed
 TimeoutStopSec=900
 WorkingDirectory=${ROOT_DIR}

@@ -21,9 +21,9 @@ public class EffortTests
     [Fact] public void HasToolContextToolRole() => Assert.True(Effort.HasToolContext(JsonNode.Parse("{\"messages\":[{\"role\":\"tool\",\"content\":\"ok\"}]}")));
     [Fact] public void NormalizeLowHasNoBudget()
     {
-        var body = Encoding.UTF8.GetBytes("{\"model\":\"qwen3.8-gguf-max-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var body = Encoding.UTF8.GetBytes("{\"model\":\"qwen3.8:IQ3_S-gsq-rco:1x256k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
-        Assert.Equal("gguf-max", r.Profile);
+        Assert.Equal("qwen3.8:IQ3_S-gsq-rco:1x256k", r.Profile);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("low", (string)decoded["reasoning_effort"]!);
         Assert.Null(decoded["reasoning_budget_tokens"]);
@@ -31,7 +31,7 @@ public class EffortTests
     }
     [Fact] public void BonsaiToolLoopHasNoBudget()
     {
-        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
+        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5:PTQ1_0-mtp:4x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Null(decoded["reasoning_budget_tokens"]);
@@ -40,33 +40,35 @@ public class EffortTests
     }
     [Fact] public void BonsaiLowKeepsMediumTemplate()
     {
-        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5-27b-quad128-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var body = Encoding.UTF8.GetBytes("{\"model\":\"bonsai-2.5:PTQ1_0-mtp:4x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("medium", (string)decoded["reasoning_effort"]!);
         Assert.Null(decoded["reasoning_budget_tokens"]);
         Assert.Null(decoded["reasoning_budget_message"]);
     }
-    [Fact] public void CompactionForcesNoneAndKeepsTools()
+    [Fact] public void CompactionKeepsEffortAndToolsForAnyFamily()
     {
+        // No family forces thinking off for the summary: the client's effort
+        // stands, so the request keeps the same prompt head and the KV
+        // prefix stays valid. Bonsai low maps to the medium template as on
+        // any other turn; Qwen4 is covered below.
         var body = Encoding.UTF8.GetBytes(
-            "{\"model\":\"bonsai-2.5-27b-quad128-low\"," +
+            "{\"model\":\"bonsai-2.5:PTQ1_0-mtp:4x128k-low\"," +
             "\"messages\":[{\"role\":\"user\",\"content\":\"Summarize what was done in this conversation. Write like a pull request description.\"}]," +
-            "\"tools\":[{\"type\":\"function\"}],\"reasoning_budget_tokens\":9999}");
+            "\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
-        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
-        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.Equal("medium", (string)decoded["reasoning_effort"]!);
         Assert.NotNull(decoded["tools"]);
-        Assert.Equal("none", r.Meta.Effort);
-        Assert.False(r.Meta.ToolLoop);
+        Assert.Equal("low", r.Meta.Effort);
     }
     [Fact] public void Qwen4LowUsesLowTemplate()
     {
         var body = Encoding.UTF8.GetBytes(
-            "{\"model\":\"qwen4-35b-a3b-iq4xs-2x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            "{\"model\":\"qwen4:UD-IQ4_XS:2x128k-low\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
-        Assert.Equal("qwen4-iq4xs-2x128k", r.Profile);
+        Assert.Equal("qwen4:UD-IQ4_XS:2x128k", r.Profile);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("low", (string)decoded["reasoning_effort"]!);
         // No token budget at all: 512/1536 hard-cropped real reasoning.
@@ -81,9 +83,9 @@ public class EffortTests
         // reasoning mid-turn. The template effort is the only control.
         foreach (var (alias, template) in new[]
         {
-            ("qwen4-35b-a3b-iq4xs-2x128k-low", "low"),
-            ("qwen4-35b-a3b-iq4xs-2x128k-medium", "high"),
-            ("qwen4-35b-a3b-iq4xs-2x128k-high", "xhigh"),
+            ("qwen4:UD-IQ4_XS:2x128k-low", "low"),
+            ("qwen4:UD-IQ4_XS:2x128k-medium", "high"),
+            ("qwen4:UD-IQ4_XS:2x128k-high", "xhigh"),
         })
         {
             var body = Encoding.UTF8.GetBytes(
@@ -98,24 +100,29 @@ public class EffortTests
     [Fact] public void Qwen4MediumMapsToHighTemplate()
     {
         var body = Encoding.UTF8.GetBytes(
-            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            "{\"model\":\"qwen4:UD-IQ3_XXS:1x256k-medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("high", (string)decoded["reasoning_effort"]!);
         Assert.Null(decoded["reasoning_budget_tokens"]);
     }
-    [Fact] public void Qwen4CompactionForcesNone()
+    [Fact] public void Qwen4CompactionKeepsEffortForPrefixHit()
     {
+        // The Qwen4 template starts the system prompt with
+        // "Reasoning effort is set to <effort>.", so forcing none for the
+        // summary changed the head and made the server re-prefill the whole
+        // 200k+ context (measured 71 s for 223k tokens). Keeping the session
+        // effort turns the compaction into a prefix hit; the prompt itself
+        // says "do not call tools", so the tool list stays in the body.
         var body = Encoding.UTF8.GetBytes(
-            "{\"model\":\"qwen4-35b-a3b-iq3xxs-256k-low\"," +
+            "{\"model\":\"qwen4:UD-IQ3_XXS:1x256k-low\"," +
             "\"messages\":[{\"role\":\"user\",\"content\":\"Summarize what was done in this conversation.\"}]," +
-            "\"tools\":[{\"type\":\"function\"}],\"reasoning_budget_tokens\":9999}");
+            "\"tools\":[{\"type\":\"function\"}]}");
         var r = Effort.Normalize("/v1/chat/completions", body);
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
-        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
-        Assert.Null(decoded["reasoning_budget_tokens"]);
+        Assert.Equal("low", (string)decoded["reasoning_effort"]!);
         Assert.NotNull(decoded["tools"]);
-        Assert.Equal("none", r.Meta.Effort);
+        Assert.Equal("low", r.Meta.Effort);
     }
     [Fact] public void CompactionMarkerIsCaseInsensitive()
     {
@@ -163,5 +170,49 @@ public class EffortTests
     [Fact] public void DescribeMetaIsNullWhenUntouched()
     {
         Assert.Null(new Effort.EffortMeta(null, null, null, null).Describe());
+    }
+
+    // Strata accepts only none/low/medium/high: xhigh clamps to high and the
+    // few-shot style is never injected.
+    [Fact] public void StrataClampsXhighToHigh()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4:UD-IQ4_XS:2x128k-xhigh\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body, engine: Engines.Strata);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("high", (string)decoded["reasoning_effort"]!);
+        Assert.Equal("high", r.Meta.Template);
+        Assert.False(r.Meta.Style);
+    }
+
+    [Fact] public void StrataKeepsMediumLevel()
+    {
+        // The native Qwen4 table maps medium to the high template; Strata has
+        // a real medium level and must keep it.
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4:UD-IQ4_XS:2x128k-medium\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body, engine: Engines.Strata);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("medium", (string)decoded["reasoning_effort"]!);
+    }
+
+    [Fact] public void StrataMessagesUsesOutputConfigEffort()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4:UD-IQ3_XXS:1x256k-high\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/messages", body, engine: Engines.Strata);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("high", (string)decoded["output_config"]!["effort"]!);
+        Assert.Null(decoded["reasoning_effort"]);
+        Assert.Null(decoded["chat_template_kwargs"]?["reasoning_effort"]);
+    }
+
+    [Fact] public void StrataNoneMapsToNone()
+    {
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"qwen4:UD-IQ3_XXS:1x256k-none\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body, engine: Engines.Strata);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("none", (string)decoded["reasoning_effort"]!);
     }
 }

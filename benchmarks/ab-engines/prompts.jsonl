@@ -1,0 +1,15 @@
+{"id":"corpus","kind":"corpus","text":"The model router forwards requests to a single local backend and keeps a warm slot cache. Prefill cost grows with the prompt, decode cost grows with the context, and the admission gate protects the card from a request that would not fit. Measurements must run on an idle GPU with the same driver and the same container images. Repeated prompts reuse the prefix cache; a tier swap pays the cold prefill again. The engine choice is orthogonal to the catalog id and never changes the request shape."}
+{"id":"load","kind":"load","targets":[8192,32768,95000],"question":"Reply with the single word READY."}
+{"id":"tool-1","kind":"tool","prompt":"Use the get_weather tool for Paris."}
+{"id":"tool-2","kind":"tool","prompt":"Use the get_weather tool for Tokyo."}
+{"id":"tool-3","kind":"tool","prompt":"Use the get_time tool for the timezone America/Sao_Paulo."}
+{"id":"tool-4","kind":"tool","prompt":"Use the search_docs tool to search for \"slot cache\"."}
+{"id":"tool-5","kind":"tool","prompt":"Use the get_weather tool for Lisbon."}
+{"id":"tool-6","kind":"tool","prompt":"Use the convert_units tool to convert 10 kilometers to miles."}
+{"id":"tool-7","kind":"tool","prompt":"Use the get_time tool for the timezone Europe/Berlin."}
+{"id":"tool-8","kind":"tool","prompt":"Use the search_docs tool to search for \"prefill gate\"."}
+{"id":"tool-9","kind":"tool","prompt":"Use the convert_units tool to convert 72 fahrenheit to celsius."}
+{"id":"tool-10","kind":"tool","prompt":"Use the get_weather tool for New York."}
+{"id":"vision-1","kind":"vision","word":"ROUTER42","prompt":"What word is written in the image? Reply with only the word."}
+{"id":"vision-2","kind":"vision","word":"VISION7","prompt":"What word is written in the image? Reply with only the word."}
+{"id":"vision-3","kind":"vision","word":"ABC123","prompt":"What word is written in the image? Reply with only the word."}

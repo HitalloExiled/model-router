@@ -1,37 +1,39 @@
 #!/usr/bin/env bash
-# serve-bonsai.sh: llama-server launcher for the TERNARY Bonsai 2.5 27B GGUF
-# (PrismML fork of llama.cpp, RTX 4090). Companion to gguf-stack/serve-llama.sh
-# (stock llama.cpp) and ninfer-stack/serve.sh.
+# serve.sh: llama-server launcher for the TERNARY Bonsai 2.5 27B GGUF
+# (PrismML fork of llama.cpp, RTX 4090). The prism engine owns this script;
+# the model is selected by `--profile bonsai-2.5:PTQ1_0-mtp:<tier>`.
 #
 # The ternary packs (PTQ1_0/PQ2_0) are Prism-private ggml types: stock
 # llama.cpp refuses them and, worse, loads a legacy Q2_0 *without warning*
 # and produces garbage. The image gate below is therefore not a convenience.
 #
 # Usage:
-#   serve-bonsai.sh [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision]
-#                   [--port N] [--host H] [--context N] [--parallel N]
+#   serve.sh [--profile bonsai-2.5:PTQ1_0-mtp:<tier>] [--port N] [--host H] [--context N] [--parallel N]
 #                   [--estimate] [--dry-run] [--min-headroom MiB]
 #                   [--no-vram-check] [--list] [--help] [--slot-key]
 #                   [-- <extra llama-server args...>]
 #
+# The model id is `<family>:<variant>:<tier>`; the tier grammar is
+# `<slots>x<window>k` (plus the `-vision` suffix), and nothing else is accepted.
+#
 # Profiles (ternary weights ~5.95GB leave room for double the GGUF slots):
-#   max:     1 slot  262K ctx, q4_0 KV
-#   duo256:  2 slots 256K ctx, q4_0 KV            (two full-window sessions)
-#   duo200:  2 slots 200K ctx, q4_0 KV            (two 200K sessions, MTP fits)
-#   trio256: 3 slots 256K ctx, q4_0 KV            (the 24GB ceiling: 4x256K
+#   1x256k:  1 slot  256K ctx, q4_0 KV
+#   2x256k:  2 slots 256K ctx, q4_0 KV            (two full-window sessions)
+#   2x200k:  2 slots 200K ctx, q4_0 KV            (two 200K sessions, MTP fits)
+#   3x256k:  3 slots 256K ctx, q4_0 KV            (the 24GB ceiling: 4x256K
 #                                                  needs ~25.4 GiB, plus the
 #                                                  ~1.5 GiB the desktop holds)
-#   trio200: 3 slots 200K ctx, q4_0 KV            (3 slots with ~4 GiB free)
-#   duo128:  2 slots 128K ctx, q4_0 KV            (= gguf-duo128 parity)
-#   quad128: 4 slots 128K ctx, q4_0 KV            (= 2x gguf-duo128 quota)
-#   penta128:5 slots 128K ctx, q4_0 KV            (~19.5 GiB with mmproj)
-#   hexa128: 6 slots 128K ctx, q4_0 KV            (128K ceiling: 7 would need
+#   3x200k:  3 slots 200K ctx, q4_0 KV            (3 slots with ~4 GiB free)
+#   2x128k:  2 slots 128K ctx, q4_0 KV            (= qwen3.8 1x96k parity)
+#   4x128k:  4 slots 128K ctx, q4_0 KV            (= 2x qwen3.8 2x128k quota)
+#   5x128k:  5 slots 128K ctx, q4_0 KV            (~19.5 GiB with mmproj)
+#   6x128k:  6 slots 128K ctx, q4_0 KV            (128K ceiling: 7 would need
 #                                                  ~24.2 GiB + desktop)
-#   hexa64:  6 slots  64K ctx, q4_0 KV            (64K tier with MTP: ~3.5 GiB
+#   6x64k:   6 slots  64K ctx, q4_0 KV            (64K tier with MTP: ~3.5 GiB
 #                                                  free after the draft contexts)
-#   octo64:  8 slots  64K ctx, q4_0 KV            (= 2x gguf-quad quota; MTP
+#   8x64k:   8 slots  64K ctx, q4_0 KV            (= 2x qwen3.8 4x64k quota; MTP
 #                                                  fits but leaves only ~0.8 GiB)
-#   vision:  1 slot   64K ctx, q8_0 KV + mmproj
+#   1x64k-vision: 1 slot 64K ctx, q8_0 KV + mmproj
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM,
 #             4 wrong runtime (stock llama.cpp image).
@@ -39,8 +41,17 @@ set -euo pipefail
 
 export LC_ALL=C LC_NUMERIC=C
 
+# One data root (MODEL_ROUTER_DIR) derives models/ and cache/slots. The router
+# passes the resolved paths in; a standalone run defaults to the same root.
+: "${MODEL_ROUTER_MODELS_DIR:=${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/models}"
+: "${MODEL_ROUTER_SLOT_CACHE_DIR:=${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/cache/slots}"
+
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-gguf_dir_default="$root/models"
+# One base for every model; the family/variant path is appended below.
+family="bonsai-2.5"
+variant="PTQ1_0-mtp"
+family_dir="Bonsai-2.5-27B"
+gguf_dir_default=""
 # Fork build from the external/prism-ml submodule (pin 43f31f4, 30 commits past the
 # prism-b12232 tag; first tag with the MTP (draft-mtp) preset was b12128). Never
 # point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
@@ -52,30 +63,30 @@ mmproj_file=""
 
 usage() {
   cat <<USAGE
-usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision] [--port N]
+usage: $(basename -- "$0") [--profile bonsai-2.5:PTQ1_0-mtp:1x256k|2x256k|2x200k|3x256k|3x200k|2x128k|4x128k|5x128k|6x128k|6x64k|8x64k|1x64k-vision] [--port N]
        [--host H] [--context N] [--parallel N]
        [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
        [--list] [--help] [--slot-key]
        [-- <extra llama-server args...>]
 
-  --profile max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision  preset (default: quad128)
-                            max:     1 slot,  262144 ctx, q4_0 KV
-                            duo256:  2 slots, 262144 ctx, q4_0 KV
-                            duo200:  2 slots, 204800 ctx, q4_0 KV
-                            trio256: 3 slots, 262144 ctx, q4_0 KV
-                            trio200: 3 slots, 204800 ctx, q4_0 KV
-                            duo128:  2 slots, 131072 ctx, q4_0 KV
-                            quad128: 4 slots, 131072 ctx, q4_0 KV
-                            penta128:5 slots, 131072 ctx, q4_0 KV
-                            hexa128: 6 slots, 131072 ctx, q4_0 KV
-                            hexa64:  6 slots,  65536 ctx, q4_0 KV
-                            octo64:  8 slots,  65536 ctx, q4_0 KV
-                            vision:  1 slot,   65536 ctx, q8_0 KV + mmproj
+  --profile bonsai-2.5:PTQ1_0-mtp:<tier>  preset (default: 4x128k)
+                            1x256k:  1 slot,  262144 ctx, q4_0 KV
+                            2x256k:  2 slots, 262144 ctx, q4_0 KV
+                            2x200k:  2 slots, 204800 ctx, q4_0 KV
+                            3x256k:  3 slots, 262144 ctx, q4_0 KV
+                            3x200k:  3 slots, 204800 ctx, q4_0 KV
+                            2x128k:  2 slots, 131072 ctx, q4_0 KV
+                            4x128k:  4 slots, 131072 ctx, q4_0 KV
+                            5x128k:  5 slots, 131072 ctx, q4_0 KV
+                            6x128k:  6 slots, 131072 ctx, q4_0 KV
+                            6x64k:   6 slots,  65536 ctx, q4_0 KV
+                            8x64k:   8 slots,  65536 ctx, q4_0 KV
+                            1x64k-vision: 1 slot, 65536 ctx, q8_0 KV + mmproj
   --port N        listen port (default: 18091)
   --host H        bind host for the log line (container binds 0.0.0.0)
   --context N     override TOTAL context tokens (pool split across slots)
-  --parallel N    parallel slots (default: per profile, 1 for max/vision)
-  --mmproj on|off|auto  vision encoder: on (vision profile always on),
+  --parallel N    parallel slots (default: per tier, 1 for 1x256k/1x64k-vision)
+  --mmproj on|off|auto  vision encoder: on (1x64k-vision always on),
                         off, or auto=off (router upgrades on first image)
   --estimate      print VRAM estimate for the resolved setup and exit 0
   --dry-run       print the docker command and exit 0
@@ -90,7 +101,10 @@ usage: $(basename -- "$0") [--profile max|duo256|duo200|trio256|trio200|duo128|q
 
 Env:
   MODEL_ROUTER_BONSAI_IMAGE   image tag (default: bonsai-llama-4090:sm89)
-  MODEL_ROUTER_BONSAI_DIR     model dir (default: <stack>/models)
+  MODEL_ROUTER_MODELS_DIR   base model dir (default:
+                        \$MODEL_ROUTER_DIR/models; the launcher appends
+                        <FamilyDir>/<variant>). Expected here:
+                        \$MODEL_ROUTER_MODELS_DIR/Bonsai-2.5-27B/PTQ1_0-mtp
   MODEL_ROUTER_BONSAI_MTP     MTP speculative decoding: auto (default; on for
                         the profiles that fit with a draft context per slot),
                         on, off
@@ -100,7 +114,7 @@ Env:
                         above, for A/B runs without a service restart
                         (default: <stack>/experiment.env; git-ignored)
   MODEL_ROUTER_SLOT_CACHE_DIR host dir bound to /slot-cache for slot save/restore
-                        (default: <stack>/slot-cache)
+                        (default: \$MODEL_ROUTER_DIR/cache/slots)
 
 Ternary g128 weights: {-1,0,+1} per 128 weights, one FP16 scale. Deployed
 size 6.23GB at 1.76 bits/weight, MTP head (blk.64.nextn) included.
@@ -108,7 +122,7 @@ KV per-token is q4_0 ~28MiB/1k (same hybrid-attention backbone as Qwen3.8).
 USAGE
 }
 
-profile="quad128"
+profile="4x128k"
 port="${MODEL_ROUTER_BONSAI_PORT:-18091}"
 host="127.0.0.1"
 ctx_override=""
@@ -124,10 +138,31 @@ min_headroom="${MODEL_ROUTER_MIN_HEADROOM_MIB:-2048}"
 if [[ "${MODEL_ROUTER_NO_VRAM_CHECK:-0}" == "1" ]]; then vram_check=0; fi
 passthrough=()
 
+# The weights live under the shared base plus the family/variant subdirectory.
+resolve_model_dir() {
+  printf '%s' "$MODEL_ROUTER_MODELS_DIR/$family_dir/$variant"
+}
+
+# Normalize --profile to the tier the case statement keys on. Only the canonical
+# `<family>:<variant>:<tier>` form is accepted, so a typo can never boot the
+# wrong family or variant.
+normalize_profile() {
+  local raw="${1:-}"
+  [[ "$raw" == *:* ]] || {
+    printf "error: profile must be %s:%s:<tier>, got '%s'\n" "$family" "$variant" "$raw" >&2
+    exit 1; }
+  local f v
+  IFS=':' read -r f v profile <<< "$raw"
+  [[ "$f" == "$family" ]] || {
+    printf "error: profile family '%s' is not %s\n" "$f" "$family" >&2; exit 1; }
+  [[ "$v" == "$variant" ]] || {
+    printf "error: profile variant '%s' is not %s\n" "$v" "$variant" >&2; exit 1; }
+}
+
 while (( $# )); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
-    --profile) profile="${2:?--profile needs max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision}"; shift 2 ;;
+    --profile) profile="${2:?--profile needs bonsai-2.5:PTQ1_0-mtp:<tier>}"; shift 2 ;;
     --profile=*) profile="${1#--profile=}"; shift ;;
     --port) port="${2:?--port needs a value}"; shift 2 ;;
     --port=*) port="${1#--port=}"; shift ;;
@@ -147,7 +182,7 @@ while (( $# )); do
     --no-vram-check) vram_check=0; shift ;;
     --list)
       shopt -s nullglob
-      for f in "${MODEL_ROUTER_BONSAI_DIR:-$gguf_dir_default}"/*.gguf; do
+      for f in "$(resolve_model_dir)"/*.gguf; do
         printf '%s\n' "$(basename -- "$f")"
       done
       exit 0 ;;
@@ -157,19 +192,20 @@ while (( $# )); do
   esac
 done
 
-gguf_dir="${MODEL_ROUTER_BONSAI_DIR:-$gguf_dir_default}"
+normalize_profile "$profile"
+gguf_dir="$(resolve_model_dir)"
 # Slot cache: the router saves warm slots here before stopping the backend and
 # restores them after the next boot (same weights file only). Bound to the
 # container so `--slot-save-path` has a writable directory; the router is the
 # only client of the slot API and never proxies it. The Bonsai image must be
 # built from prism-b12128+ (checkpoint appendix in the slot file) — the
 # current pin 43f31f4 is far past that.
-slot_dir="${MODEL_ROUTER_SLOT_CACHE_DIR:-$root/slot-cache}"
+slot_dir="$MODEL_ROUTER_SLOT_CACHE_DIR"
 mkdir -p "$slot_dir"
 # Multimodal is lazy: the mmproj encoder (+0.63GB resident) loads only for the
-# vision profile or an explicit --mmproj on. The router upgrades a running
+# 1x64k-vision tier or an explicit --mmproj on. The router upgrades a running
 # text tier in place on the first image request instead.
-if [[ "$profile" == "vision" || "$mmproj_mode" == "on" ]]; then
+if [[ "$profile" == "1x64k-vision" || "$mmproj_mode" == "on" ]]; then
   mmproj_file="$gguf_dir/$mmproj_file_name"
 elif [[ "$mmproj_mode" != "off" && "$mmproj_mode" != "auto" ]]; then
   printf 'Unknown --mmproj: %s (want on|off|auto)\n' "$mmproj_mode" >&2
@@ -178,43 +214,43 @@ fi
 
 # ctx is the TOTAL pool (slots share it split evenly); per-slot = ctx/slots.
 case "$profile" in
-  max)
+  1x256k)
     ctx=262144; slots=1; kv_type="q4_0"
     profile_label="1 slot, 262144 total ctx, q4_0 KV" ;;
-  duo256)
+  2x256k)
     ctx=524288; slots=2; kv_type="q4_0"
     profile_label="2 slots, 262144 ctx each, q4_0 KV" ;;
-  duo200)
+  2x200k)
     ctx=409600; slots=2; kv_type="q4_0"
     profile_label="2 slots, 204800 ctx each, q4_0 KV" ;;
-  trio256)
+  3x256k)
     ctx=786432; slots=3; kv_type="q4_0"
     profile_label="3 slots, 262144 ctx each, q4_0 KV" ;;
-  trio200)
+  3x200k)
     ctx=614400; slots=3; kv_type="q4_0"
     profile_label="3 slots, 204800 ctx each, q4_0 KV" ;;
-  duo128)
+  2x128k)
     ctx=262144; slots=2; kv_type="q4_0"
     profile_label="2 slots, 131072 ctx each, q4_0 KV" ;;
-  quad128)
+  4x128k)
     ctx=524288; slots=4; kv_type="q4_0"
     profile_label="4 slots, 131072 ctx each, q4_0 KV" ;;
-  penta128)
+  5x128k)
     ctx=655360; slots=5; kv_type="q4_0"
     profile_label="5 slots, 131072 ctx each, q4_0 KV" ;;
-  hexa128)
+  6x128k)
     ctx=786432; slots=6; kv_type="q4_0"
     profile_label="6 slots, 131072 ctx each, q4_0 KV" ;;
-  hexa64)
+  6x64k)
     ctx=393216; slots=6; kv_type="q4_0"
     profile_label="6 slots, 65536 ctx each, q4_0 KV" ;;
-  octo64)
+  8x64k)
     ctx=524288; slots=8; kv_type="q4_0"
     profile_label="8 slots, 65536 ctx each, q4_0 KV" ;;
-  vision)
+  1x64k-vision)
     ctx=65536; slots=1; kv_type="q8_0"
     profile_label="1 slot + mmproj, 65536 ctx, q8_0 KV" ;;
-  *) printf 'Unknown --profile: %s (want max|duo256|duo200|trio256|trio200|duo128|quad128|penta128|hexa128|hexa64|octo64|vision)\n' "$profile" >&2; exit 1 ;;
+  *) printf 'Unknown --profile tier: %s (want 1x256k|2x256k|2x200k|3x256k|3x200k|2x128k|4x128k|5x128k|6x128k|6x64k|8x64k|1x64k-vision)\n' "$profile" >&2; exit 1 ;;
 esac
 if [[ -n "$parallel_slots" ]]; then slots="$parallel_slots"; fi
 if [[ -n "$ctx_override" ]]; then ctx="$ctx_override"; fi
@@ -256,12 +292,12 @@ mtp_mode="${MODEL_ROUTER_BONSAI_MTP:-auto}"
 # MTP gives every slot its own draft context, which the pre-flight estimate
 # above does not model: +0.8 to +1.2 GiB per slot, ~+2 to +6 GiB per profile.
 # auto is the set whose measured post-boot free VRAM (RTX 4090, 2026-11-26)
-# stays above the 2 GiB reserve. Outside it: trio200 leaves 1.6 GiB, octo64
-# 0.8 GiB, and penta128/trio256/hexa128 fail to load (cudaMalloc OOM).
-# hexa64 (6x64K) is the 64K tier that carries MTP with headroom: the measured
-# ~0.84 GiB draft cost per slot leaves ~3.5 GiB free (derived from the octo64
-# and quad128 measurements; not booted with MTP yet).
-mtp_fits="max duo256 duo200 duo128 quad128 hexa64 vision"
+# stays above the 2 GiB reserve. Outside it: 3x200k leaves 1.6 GiB, 8x64k
+# 0.8 GiB, and 5x128k/3x256k/6x128k fail to load (cudaMalloc OOM).
+# 6x64k is the 64K tier that carries MTP with headroom: the measured
+# ~0.84 GiB draft cost per slot leaves ~3.5 GiB free (derived from the 8x64k
+# and 4x128k measurements; not booted with MTP yet).
+mtp_fits="1x256k 2x256k 2x200k 2x128k 4x128k 6x64k 1x64k-vision"
 case "$mtp_mode" in
   auto) if [[ " $mtp_fits " == *" $profile "* ]]; then mtp_mode=on; else mtp_mode=off; fi ;;
   on)
@@ -275,7 +311,7 @@ case "$mtp_mode" in
 esac
 
 # Slot-cache identity: a dump is only valid for the exact KV geometry that
-# produced it. In particular duo200 and quad128 share the weights file but not
+# produced it. In particular 2x200k and 4x128k share the weights file but not
 # n_parallel/ctx, so a weights-only name (the old scheme) restored a 2-slot dump
 # into a 4-slot boot and llama-server rejected it with n_stream mismatch. The
 # key covers every launch input that changes KV layout or the state blob.
@@ -292,7 +328,7 @@ if [[ "$slot_key_only" == "1" ]]; then
   ctx_slot=$(( ctx / slots ))
   slot_key_src="weights=$(basename -- "$base_file"):${weights_bytes}|slots=${slots}|ctx=${ctx_slot}|kvk=${kv_type}|kvv=${kv_type}|fa=on|kvunified=${kvunified}|spec=${mtp_mode}|mmproj=${mmproj_flag}|build=${build_id}"
   slot_hash="$(printf '%s' "$slot_key_src" | sha1sum | cut -c1-10)"
-  printf 'bonsai-%s\n' "$slot_hash"
+  printf 'bonsai-2.5-%s\n' "$slot_hash"
   exit 0
 fi
 
@@ -329,7 +365,7 @@ fi
 # the 3x256K profile in the VRAM gate.
 #
 # pq2_0m packs 36 B / 128 values (half of q4_0's 18 B / 32), but the measured
-# net cost on duo200 (2026-12-02) is 12.8 MiB/1k, not 9: the fork has no native
+# net cost on 2x200k (2026-12-02) is 12.8 MiB/1k, not 9: the fork has no native
 # pq2 MMA FlashAttention case (only q4_0/q8_0 in fattn-mma-f16.cuh), so the MMA
 # prefill path copies K/V to f16 and that scratch (~1.5 GiB at 400K) eats most
 # of the saving. Use the measured effective number in the gate, not the block
@@ -346,7 +382,7 @@ kv_mib_per_1k() {
 # required_mib <file> <total_ctx> <kv_type> [extra_weights] [slots] -> "total|weights|kv".
 # ctx is the TOTAL pool: slots split it, so KV cost is per token, not per slot.
 # Each extra slot adds ~128 MiB of recurrent (SSM) state, measured from the
-# quad128/octo64 delta (512 MiB across four extra slots).
+# 4x128k/8x64k delta (512 MiB across four extra slots).
 required_mib() {
   local f="$1" cap="$2" dtype="$3" extra="${4:-}" nslots="${5:-1}"
   local bytes per_1k kv_mib weights_mib overhead total
@@ -419,7 +455,7 @@ fi
 model_basename="$(basename -- "$base_file")"
 args=(
   -m "/models/$model_basename"
-  --alias "bonsai-$profile"
+  --alias "$family:$variant:$profile"
   -ngl 99 -c "$ctx" --parallel "$slots"
   --cache-type-k "$kv_type" --cache-type-v "$kv_type"
   -fa on --jinja

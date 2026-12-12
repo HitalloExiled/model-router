@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ModelRouter;
 using Xunit;
 
@@ -19,9 +20,16 @@ public class ProfilesTests
             Assert.True(Profiles.GgufFiles.ContainsKey(p), $"no file for {p}");
     }
 
+    [Fact] public void EveryBonsaiProfileHasFile()
+    {
+        foreach (var p in Profiles.BonsaiAll)
+            Assert.True(Profiles.BonsaiFiles.ContainsKey(p), $"no file for {p}");
+    }
+
     [Fact] public void VisionCapableCoversEveryTier()
     {
-        Assert.Contains("gguf-vision", Profiles.VisionCapable);
+        Assert.Contains("qwen3.8:IQ3_S-gsq-rco:1x64k-vision", Profiles.VisionCapable);
+        Assert.Contains("bonsai-2.5:PTQ1_0-mtp:1x64k-vision", Profiles.VisionCapable);
         foreach (var p in Profiles.ProfilesSet)
             Assert.Contains(p, Profiles.VisionCapable);
     }
@@ -32,22 +40,112 @@ public class ProfilesTests
             Assert.True(Profiles.Qwen4Files.ContainsKey(p), $"no file for {p}");
     }
 
+    [Fact] public void CatalogHas31ThreeSegmentIds()
+    {
+        Assert.Equal(31, Profiles.ProfilesSet.Count);
+        foreach (var id in Profiles.ProfilesSet)
+        {
+            var parts = id.Split(':');
+            Assert.Equal(3, parts.Length);
+            Assert.False(string.IsNullOrWhiteSpace(parts[0]));
+            Assert.False(string.IsNullOrWhiteSpace(parts[1]));
+            Assert.False(string.IsNullOrWhiteSpace(parts[2]));
+        }
+    }
+
+    // The tier is the boot geometry: `<slots>x<window>k`, with `-vision` only on
+    // the tier that loads the encoder. Parsing it back must match the catalog.
+    [Fact] public void TierGrammarMatchesGeometry()
+    {
+        var re = new Regex(@"^(?<slots>[0-9]+)x(?<window>[0-9]+)k(?<vision>-vision)?$");
+        foreach (var spec in Profiles.Specs)
+        {
+            var m = re.Match(spec.Tier);
+            Assert.True(m.Success, $"bad tier grammar: {spec.Id}");
+            Assert.Equal(spec.Slots, int.Parse(m.Groups["slots"].Value));
+            Assert.Equal(spec.Window, int.Parse(m.Groups["window"].Value) * 1024);
+            Assert.Equal(spec.VisionDefault, m.Groups["vision"].Success);
+        }
+    }
+
+    [Fact] public void FamiliesUseAliases()
+    {
+        Assert.Equal(8, Profiles.GgufAll.Count);
+        Assert.Equal(12, Profiles.BonsaiAll.Count);
+        Assert.Equal(11, Profiles.Qwen4All.Count);
+        Assert.Equal("qwen3.8", Profiles.Family("qwen3.8:IQ3_S-gsq-rco:1x96k"));
+        Assert.Equal("bonsai-2.5", Profiles.Family("bonsai-2.5:PTQ1_0-mtp:4x128k"));
+        Assert.Equal("qwen4", Profiles.Family("qwen4:UD-IQ4_XS:2x128k"));
+        Assert.Null(Profiles.Family("gguf-range"));
+    }
+
+    [Fact] public void StacksStayDeployNames()
+    {
+        Assert.Equal("serve.sh", Profiles.Launcher("qwen3.8:IQ3_S-gsq-rco:1x96k"));
+        Assert.Equal("serve.sh", Profiles.Launcher("bonsai-2.5:PTQ1_0-mtp:1x256k"));
+        Assert.Equal("serve.sh", Profiles.Launcher("qwen4:UD-IQ4_XS:2x128k"));
+    }
+
+    [Fact] public void VisionDefaultOnlyVisionTiers()
+    {
+        Assert.True(Profiles.IsVisionDefault("qwen3.8:IQ3_S-gsq-rco:1x64k-vision"));
+        Assert.True(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x64k-vision"));
+        Assert.False(Profiles.IsVisionDefault("qwen3.8:IQ3_S-gsq-rco:1x96k"));
+        Assert.False(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x256k"));
+    }
+
     [Fact] public void Qwen4FamilyWindowAndSlotKey()
     {
-        Assert.Equal(4, Profiles.Qwen4All.Count);
-        Assert.Equal("qwen4", Profiles.Family("qwen4-iq4xs-2x128k"));
-        Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-128k"));
-        Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-200k"));
-        Assert.Equal("qwen4", Profiles.Family("qwen4-iq3xxs-256k"));
-        // Windows are per slot: 2x128K advertises 128K to each client.
-        Assert.Equal(131072, Profiles.Windows["qwen4-iq4xs-2x128k"]);
-        Assert.Equal(131072, Profiles.Windows["qwen4-iq3xxs-128k"]);
-        Assert.Equal(204800, Profiles.Windows["qwen4-iq3xxs-200k"]);
-        Assert.Equal(262144, Profiles.Windows["qwen4-iq3xxs-256k"]);
-        Assert.Equal(2, Profiles.Slots["qwen4-iq4xs-2x128k"]);
-        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-128k"]);
-        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-200k"]);
-        Assert.Equal(1, Profiles.Slots["qwen4-iq3xxs-256k"]);
-        Assert.StartsWith("fallback-qwen4-", Profiles.SlotKey("qwen4-iq4xs-2x128k", false));
+        Assert.Equal(11, Profiles.Qwen4All.Count);
+        // Windows are per slot: 2x128K advertises 128K to each client, while
+        // the launcher receives the total pool (2x192K = 393216 / 2).
+        Assert.Equal(131072, Profiles.Windows["qwen4:UD-IQ4_XS:2x128k"]);
+        Assert.Equal(131072, Profiles.Windows["qwen4:UD-IQ3_XXS:1x128k"]);
+        Assert.Equal(204800, Profiles.Windows["qwen4:UD-IQ3_XXS:1x200k"]);
+        Assert.Equal(262144, Profiles.Windows["qwen4:UD-IQ3_XXS:1x256k"]);
+        Assert.Equal(262144, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:1x256k"]);
+        Assert.Equal(393216, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:1x384k"]);
+        Assert.Equal(524288, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:1x512k"]);
+        Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:2x128k"]);
+        Assert.Equal(196608, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:2x192k"]);
+        Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:3x128k"]);
+        Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:4x128k"]);
+        Assert.Equal(2, Profiles.Slots["qwen4:UD-IQ4_XS:2x128k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:UD-IQ3_XXS:1x128k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:UD-IQ3_XXS:1x200k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:UD-IQ3_XXS:1x256k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:1x256k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:1x384k"]);
+        Assert.Equal(1, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:1x512k"]);
+        Assert.Equal(2, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:2x128k"]);
+        Assert.Equal(2, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:2x192k"]);
+        Assert.Equal(3, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:3x128k"]);
+        Assert.Equal(4, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:4x128k"]);
+        // 3x128k and 1x384k hold the same total KV in a different split, so the
+        // geometry (and the slot key) must differ.
+        Assert.NotEqual(Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:3x128k", false),
+                        Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:1x384k", false));
+        Assert.StartsWith("fallback-qwen4-", Profiles.SlotKey("qwen4:UD-IQ4_XS:2x128k", false));
+    }
+
+    // A slot dump belongs to one runtime as much as to one geometry.
+    [Fact] public void SlotKeyIsEngineScoped()
+    {
+        const string p = "qwen4:UD-IQ4_XS:2x128k";
+        string llama = Profiles.SlotKey(p, false, Engines.LlamaCpp);
+        string strata = Profiles.SlotKey(p, false, Engines.Strata);
+        Assert.NotEqual(llama, strata);
+        Assert.Equal(llama, Profiles.SlotKey(p, false, Engines.LlamaCpp));
+    }
+
+    // Strata rewrites only the upstream body; the internal id is the family
+    // dir plus variant, lowercased.
+    [Fact] public void StrataInternalModelId()
+    {
+        Assert.Equal("qwen4-35b-a3b-ud-iq4_xs",
+            Profiles.StrataModelId("qwen4:UD-IQ4_XS:2x128k"));
+        Assert.Equal("qwen3.8-27b-iq3_s-gsq-rco",
+            Profiles.StrataModelId("qwen3.8:IQ3_S-gsq-rco:1x96k"));
+        Assert.Null(Profiles.StrataModelId("nope"));
     }
 }

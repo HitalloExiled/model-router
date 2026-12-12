@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ModelRouter.Configuration;
 
 namespace ModelRouter;
 
@@ -58,12 +59,12 @@ public static class Effort
         }
     }
 
-    // Backend family -> {tier: template reasoning_effort}. No tier carries a
+    // Model family alias -> {tier: template reasoning_effort}. No tier carries a
     // token budget: the cap is what hard-cropped reasoning (qwen4 512/1536) and
     // can force the transition mid-answer. The template alone controls effort.
     private static readonly Dictionary<string, Dictionary<string, EffortPolicy>> policy = new()
     {
-        ["gguf"] = new Dictionary<string, EffortPolicy>
+        [ModelCatalog.Qwen38] = new Dictionary<string, EffortPolicy>
         {
             ["none"] = new("none"),
             ["low"] = new("low"),
@@ -71,7 +72,7 @@ public static class Effort
             ["high"] = new("xhigh"),
             ["xhigh"] = new("xhigh"),
         },
-        ["bonsai"] = new Dictionary<string, EffortPolicy>
+        [ModelCatalog.Bonsai] = new Dictionary<string, EffortPolicy>
         {
             ["none"] = new("none"),
             // Keep low on the medium template. The template's own "low"
@@ -84,7 +85,7 @@ public static class Effort
         },
         // Qwen4's template accepts low/high/xhigh/off; `medium` is rejected
         // with HTTP 400/500, so it maps to the `high` template.
-        ["qwen4"] = new Dictionary<string, EffortPolicy>
+        [ModelCatalog.Qwen4] = new Dictionary<string, EffortPolicy>
         {
             ["none"] = new("none"),
             ["low"] = new("low"),
@@ -96,7 +97,7 @@ public static class Effort
 
     private static readonly Dictionary<string, Dictionary<string, string>> styles = new()
     {
-        ["gguf"] = new Dictionary<string, string>
+        [ModelCatalog.Qwen38] = new Dictionary<string, string>
         {
             ["low"] = FEWSHOT_STYLE,
             ["medium"] = FEWSHOT_STYLE,
@@ -105,6 +106,17 @@ public static class Effort
 
     private static readonly Dictionary<string, string> aliases = new() { ["minimal"] = "low" };
 
+    // Strata accepts only none/low/medium/high. xhigh is clamped to high, and
+    // no few-shot style is injected: the engine's template is the control.
+    private static readonly Dictionary<string, string> strataLevels = new()
+    {
+        ["none"] = "none",
+        ["low"] = "low",
+        ["medium"] = "medium",
+        ["high"] = "high",
+        ["xhigh"] = "high",
+    };
+
     // Mirror python json.dumps(ensure_ascii=False): keep '+' and non-ASCII raw
     // instead of escaping them (\u002B, \u00e1) in the forwarded body.
     private static readonly JsonSerializerOptions jsonOptions = new()
@@ -112,11 +124,11 @@ public static class Effort
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    // Unknown family falls back to the gguf table: effort like Qwen is the
+    // Unknown family falls back to the qwen3.8 table: effort like Qwen is the
     // safe default.
     public static EffortPolicy GetPolicy(string? family, string tier)
     {
-        var table = family is not null && policy.TryGetValue(family, out var t) ? t : policy["gguf"];
+        var table = family is not null && policy.TryGetValue(family, out var t) ? t : policy[ModelCatalog.Qwen38];
         return table.TryGetValue(tier, out var p) ? p : new EffortPolicy("medium");
     }
 
@@ -349,34 +361,17 @@ public static class Effort
     private static bool ApplyEffortPolicy(JsonObject decoded, string path, string effort,
         string? family, ref EffortMeta meta, List<string> notes)
     {
-        // Force thinking off for a compaction summary, whatever the session
-        // variant asked for. Tools stay in the body: removing them would change
-        // the prefix and throw away the cache. This is the case that used to
-        // hit the 16k tool floor and fail with "summary reached the output
-        // token limit".
-        if ((family is "bonsai" or "qwen4") && IsCompactionRequest(decoded))
-        {
-            meta = meta with { Effort = "none", Template = "none" };
-            notes.Add("compaction: effort none");
-            if (path.StartsWith(MessagesPath))
-            {
-                var ctk = GetOrCreateObject(decoded, "chat_template_kwargs");
-                ctk["enable_thinking"] = false;
-                ctk.Remove("reasoning_effort");
-                decoded.Remove("reasoning_effort");
-            }
-            else
-            {
-                decoded["reasoning_effort"] = "none";
-                foreach (var key in budgetKeys) decoded.Remove(key);
-                decoded.Remove("reasoning_budget_message");
-            }
-            return true;
-        }
+        // No family gets a compaction override: the client's effort is kept
+        // for the summary too. Forcing a distinct template for compaction
+        // changes the head of the prompt (Qwen4 renders "Reasoning effort is
+        // set to <effort>." as the first system tokens; measured 2026-12-08:
+        // 223,607 tokens re-prefilled in 71.3 s for a prefix the slot already
+        // held) and throws away the KV cache. IsCompactionRequest stays as a
+        // pure detector for diagnostics, never as a policy input.
         var p = GetPolicy(family, effort);
         string template = p.Template;
         meta = meta with { Template = template };
-        bool toolLoop = family == "bonsai" && effort != "none" && HasToolContext(decoded);
+        bool toolLoop = family == ModelCatalog.Bonsai && effort != "none" && HasToolContext(decoded);
         if (toolLoop) meta = meta with { ToolLoop = true };
         string? mode = ThinkingMode(decoded, path);
         if (mode == "disabled")
@@ -438,22 +433,69 @@ public static class Effort
         return true;
     }
 
+    // Strata's effort surface is narrower than the family templates: the level is
+// passed through (xhigh -> high) and, on /v1/messages, carried by
+// output_config.effort instead of chat_template_kwargs.reasoning_effort.
+    private static bool ApplyStrataEffort(JsonObject decoded, string path, string effort,
+        ref EffortMeta meta, List<string> notes)
+    {
+        string template = strataLevels.TryGetValue(effort, out var t) ? t : "medium";
+        meta = meta with { Template = template };
+        string? mode = ThinkingMode(decoded, path);
+        if (mode == "disabled")
+        {
+            notes.Add("thinking disabled by client");
+            return false;
+        }
+        if (effort == "none" && mode == "enabled")
+        {
+            notes.Add("thinking enabled by client");
+            return false;
+        }
+        if (path.StartsWith(MessagesPath))
+        {
+            var output = GetOrCreateObject(decoded, "output_config");
+            output["effort"] = template;
+            if (decoded["chat_template_kwargs"] is JsonObject ctk)
+                ctk.Remove("reasoning_effort");
+            decoded.Remove("reasoning_effort");
+        }
+        else
+        {
+            decoded["reasoning_effort"] = template;
+        }
+        notes.Add(effort == template
+            ? $"effort {effort} (strata)"
+            : $"effort {effort}->{template} (strata)");
+        if (HasExplicitBudget(decoded, path))
+        {
+            meta = meta with { Budget = "client" };
+            notes.Add("budget kept from client");
+        }
+        return true;
+    }
+
     // ---- normalize_chat_body (mutates, returns) ----
     public sealed record NormalizeResult(string Profile, byte[] NewBody, string Note, bool WantMmproj, EffortMeta Meta);
 
-    public static NormalizeResult Normalize(string path, byte[]? body, Routing.RouteRequest? route = null, string? finalProfile = null)
+    public static NormalizeResult Normalize(string path, byte[]? body, Routing.RouteRequest? route = null,
+        string? finalProfile = null, string? engine = null)
     {
         string json = body is { Length: > 0 } b ? Encoding.UTF8.GetString(b) : "{}";
         JsonObject decoded = JsonNode.Parse(json) as JsonObject ?? new JsonObject();
         Routing.RouteRequest r = route ?? Routing.For(decoded);
         string profile = finalProfile ?? r.Profile;
+        // The effective engine decides the effort surface. Resolving from the
+        // plan keeps this pure for tests; the request path passes it explicitly.
+        if (engine is null && !string.IsNullOrEmpty(profile))
+            engine = Engines.Plan(profile).Effective;
         var notes = new List<string>(r.Notes);
         bool modified = false;
         var meta = new EffortMeta(null, null, null, null, false);
 
         var (effort, origin) = Resolve(decoded, r.Effort);
         meta = meta with { Effort = effort, Origin = origin };
-        if (effort is not null && !policy["gguf"].ContainsKey(effort))
+        if (effort is not null && !policy[ModelCatalog.Qwen38].ContainsKey(effort))
         {
             notes.Add($"ignored unsupported effort {effort}");
             if (path.StartsWith(ChatPath))
@@ -465,10 +507,11 @@ public static class Effort
             meta = meta with { Effort = null };
         }
         string? family = Profiles.Family(profile);
-        bool compaction = (family is "bonsai" or "qwen4") && IsCompactionRequest(decoded);
-        if (effort is not null || compaction)
+        if (effort is not null)
         {
-            bool changed = ApplyEffortPolicy(decoded, path, effort ?? "none", family, ref meta, notes);
+            bool changed = engine == Engines.Strata
+                ? ApplyStrataEffort(decoded, path, effort, ref meta, notes)
+                : ApplyEffortPolicy(decoded, path, effort, family, ref meta, notes);
             modified = modified || changed;
         }
 

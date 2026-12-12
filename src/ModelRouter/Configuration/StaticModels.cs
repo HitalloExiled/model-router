@@ -1,7 +1,34 @@
+using System.Text;
+
 namespace ModelRouter.Configuration;
 
 public static class StaticModels
 {
-    // Idle: advertise the variants so pickers work cold (python STATIC_MODELS).
-    public const string Json = "{\"object\": \"list\", \"data\": [{\"id\": \"qwen3.8-gguf-duo128\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen3.8-gguf-duo128\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": false}}, {\"id\": \"qwen3.8-gguf-quad\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen3.8-gguf-quad\", \"context_window\": 65536, \"max_model_len\": 65536, \"modalities\": {\"vision\": false}}, {\"id\": \"qwen3.8-gguf-single200\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen3.8-gguf-single200\", \"context_window\": 204800, \"max_model_len\": 204800, \"modalities\": {\"vision\": false}}, {\"id\": \"qwen3.8-gguf-max\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen3.8-gguf-max\", \"context_window\": 262144, \"max_model_len\": 262144, \"modalities\": {\"vision\": false}}, {\"id\": \"qwen4-35b-a3b-iq4xs-2x128k\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen4-35b-a3b-iq4xs-2x128k\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": true}}, {\"id\": \"qwen4-35b-a3b-iq3xxs-128k\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen4-35b-a3b-iq3xxs-128k\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": true}}, {\"id\": \"qwen4-35b-a3b-iq3xxs-200k\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen4-35b-a3b-iq3xxs-200k\", \"context_window\": 204800, \"max_model_len\": 204800, \"modalities\": {\"vision\": true}}, {\"id\": \"qwen4-35b-a3b-iq3xxs-256k\", \"object\": \"model\", \"owned_by\": \"llama.cpp\", \"name\": \"qwen4-35b-a3b-iq3xxs-256k\", \"context_window\": 262144, \"max_model_len\": 262144, \"modalities\": {\"vision\": true}}, {\"id\": \"bonsai-2.5-27b-max\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-max\", \"context_window\": 262144, \"max_model_len\": 262144, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-duo256\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-duo256\", \"context_window\": 262144, \"max_model_len\": 262144, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-duo200\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-duo200\", \"context_window\": 204800, \"max_model_len\": 204800, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-trio256\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-trio256\", \"context_window\": 262144, \"max_model_len\": 262144, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-trio200\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-trio200\", \"context_window\": 204800, \"max_model_len\": 204800, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-duo128\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-duo128\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-quad128\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-quad128\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-penta128\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-penta128\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-hexa128\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-hexa128\", \"context_window\": 131072, \"max_model_len\": 131072, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-hexa64\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-hexa64\", \"context_window\": 65536, \"max_model_len\": 65536, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-octo64\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-octo64\", \"context_window\": 65536, \"max_model_len\": 65536, \"modalities\": {\"vision\": false}}, {\"id\": \"bonsai-2.5-27b-vision\", \"object\": \"model\", \"owned_by\": \"prism\", \"name\": \"bonsai-2.5-27b-vision\", \"context_window\": 65536, \"max_model_len\": 65536, \"modalities\": {\"vision\": true}}]}";
+    // Idle: advertise the catalog so pickers work cold (python STATIC_MODELS).
+    // Generated from ModelCatalog so the ids and context windows can never drift
+    // from what the router actually serves. Vision follows reality: the vision
+    // tiers boot mmproj by default, and every qwen4 tier can load it lazily.
+    // Built by hand (not System.Text.Json) to stay AOT/trimming-safe.
+    public static readonly string Json = Build();
+
+    private static string Build()
+    {
+        var sb = new StringBuilder("{\"object\": \"list\", \"data\": [");
+        bool first = true;
+        foreach (var s in ModelCatalog.All)
+        {
+            if (!first) sb.Append(", ");
+            first = false;
+            bool vision = s.Family == ModelCatalog.Qwen4 || s.VisionDefault;
+            sb.Append("{\"id\": \"").Append(s.Id)
+              .Append("\", \"object\": \"model\", \"owned_by\": \"").Append(s.Owner)
+              .Append("\", \"name\": \"").Append(s.Id)
+              .Append("\", \"context_window\": ").Append(s.Window)
+              .Append(", \"max_model_len\": ").Append(s.Window)
+              .Append(", \"modalities\": {\"vision\": ").Append(vision ? "true" : "false")
+              .Append("}}");
+        }
+        sb.Append("]}");
+        return sb.ToString();
+    }
 }

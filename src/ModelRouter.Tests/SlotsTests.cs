@@ -3,29 +3,29 @@ using Xunit;
 
 public class SlotsTests
 {
-    // The old bug: range and max share the weights file, so a weights-only key
+    // The old bug: 1x96k and 1x256k share the weights file, so a weights-only key
     // restored one geometry's dump into the other. The key must differ.
     [Fact] public void SameWeightsDifferentGeometryDifferentKey() =>
-        Assert.NotEqual(Profiles.SlotKey("gguf-range", false), Profiles.SlotKey("gguf-max", false));
+        Assert.NotEqual(Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:1x96k", false), Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:1x256k", false));
 
     [Fact] public void SlotKeyIsStable() =>
-        Assert.Equal(Profiles.SlotKey("bonsai-quad128", false),
-                     Profiles.SlotKey("bonsai-quad128", false));
+        Assert.Equal(Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:4x128k", false),
+                     Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:4x128k", false));
 
     [Fact] public void DifferentFileDifferentKey() =>
-        Assert.NotEqual(Profiles.SlotKey("gguf-speed", false), Profiles.SlotKey("gguf-range", false));
+        Assert.NotEqual(Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:1x64k", false), Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:1x96k", false));
 
     [Fact] public void FamiliesDiffer() =>
-        Assert.NotEqual(Profiles.SlotKey("gguf-range", false),
-                        Profiles.SlotKey("bonsai-trio200", false));
+        Assert.NotEqual(Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:1x96k", false),
+                        Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:3x200k", false));
 
     [Fact] public void MmprojIsPartOfTheKey() =>
-        Assert.NotEqual(Profiles.SlotKey("bonsai-quad128", false),
-                        Profiles.SlotKey("bonsai-quad128", true));
+        Assert.NotEqual(Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:4x128k", false),
+                        Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:4x128k", true));
 
     [Fact] public void FallbackIsNamespaced()
     {
-        var key = Profiles.SlotKey("bonsai-quad128", false);
+        var key = Profiles.SlotKey("bonsai-2.5:PTQ1_0-mtp:4x128k", false);
         Assert.StartsWith("fallback-bonsai-", key);
         Assert.DoesNotContain("/", key);
         Assert.DoesNotContain(" ", key);
@@ -33,7 +33,7 @@ public class SlotsTests
 
     [Fact] public void FileNameShape()
     {
-        var key = Profiles.SlotKey("gguf-duo", false);
+        var key = Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:2x96k", false);
         var n = Slots.FileName(key, 0);
         Assert.EndsWith("-slot0.bin", n);
         Assert.StartsWith(key, n);
@@ -42,8 +42,8 @@ public class SlotsTests
 
     [Fact] public void RestoreCandidates()
     {
-        var key = Profiles.SlotKey("gguf-duo", false);
-        var other = Profiles.SlotKey("gguf-quad", false);
+        var key = Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:2x96k", false);
+        var other = Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:4x64k", false);
         var names = new[]
         {
             Slots.FileName(key, 0), Slots.FileName(key, 1), Slots.FileName(key, 0),
@@ -56,7 +56,7 @@ public class SlotsTests
 
     [Fact] public void RestoreCandidatesRespectsSlotCount()
     {
-        var key = Profiles.SlotKey("gguf-duo", false);
+        var key = Profiles.SlotKey("qwen3.8:IQ3_S-gsq-rco:2x96k", false);
         var names = new[] { Slots.FileName(key, 0), Slots.FileName(key, 1) };
         Assert.Empty(Slots.RestoreCandidates(key, 0, names));
         Assert.Single(Slots.RestoreCandidates(key, 1, names));

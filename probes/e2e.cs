@@ -72,5 +72,5 @@ static async Task<string> FirstModel(HttpClient http, string baseUrl)
         }
     }
     catch { }
-    return "qwen3.8-gguf-single200";
+    return "qwen3.8:IQ3_S-gsq-rco:1x200k";
 }

@@ -1,6 +1,10 @@
 models/
+cache/
+data/
 *.log
 bin/
 obj/
 slot-cache/
+experiment.env
+__pycache__/
 .env

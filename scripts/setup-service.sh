@@ -5,17 +5,23 @@
 #   model-router.net.service  ->  .NET router on :18090 (AOT binary)
 #
 # Usage:
-#   scripts/setup-service.sh [--print] [--no-start] [--port N] [--backend-port N] [--idle SEC]
+#   scripts/setup-service.sh [--print] [--no-start] [--root DIR]
+#                            [--port N] [--backend-port N] [--idle SEC]
 #
 # --print        print the unit and exit (do not touch systemd)
 # --no-start     write the unit and enable it, but do not start/restart now
+# --root DIR     data root (default: $MODEL_ROUTER_DIR, else
+#                ${XDG_DATA_HOME:-~/.local/share}/model-router)
 #
-# The .NET router and the stacks live in the same checkout (RouterDir);
-# MODEL_ROUTER_MAIN_DIR overrides it (e.g. a worktree without external/prism-ml).
+# MODEL_ROUTER_DIR is the DATA root: cache/, data/ and models/ are derived
+# from it. The checkout is MODEL_ROUTER_INSTALL_DIR (this checkout, unless
+# MODEL_ROUTER_MAIN_DIR points elsewhere, e.g. a worktree without
+# external/prism-ml).
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 MAIN_DIR="${MODEL_ROUTER_MAIN_DIR:-$ROOT_DIR}"
+DATA_ROOT="${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT_NAME="model-router.net.service"
 UNIT_FILE="$UNIT_DIR/$UNIT_NAME"
@@ -35,16 +41,20 @@ while (( $# )); do
   case "$1" in
     --print) PRINT=1; shift ;;
     --no-start) NO_START=1; shift ;;
+    --root) DATA_ROOT="${2:?--root needs a value}"; shift 2 ;;
+    --root=*) DATA_ROOT="${1#--root=}"; shift ;;
     --port) PORT="${2:?--port needs a value}"; shift 2 ;;
     --port=*) PORT="${1#--port=}"; shift ;;
     --backend-port) BACKEND_PORT="${2:?--backend-port needs a value}"; shift 2 ;;
     --backend-port=*) BACKEND_PORT="${1#--backend-port=}"; shift ;;
     --idle) IDLE_SEC="${2:?--idle needs a value}"; shift 2 ;;
     --idle=*) IDLE_SEC="${1#--idle=}"; shift ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     *) printf 'Unknown arg: %s\n' "$1" >&2; exit 1 ;;
   esac
 done
+
+DATA_ROOT="$(realpath -m -- "$DATA_ROOT")"
 
 if [[ -x "$AOT_BIN" ]]; then
   EXEC_START="$AOT_BIN"
@@ -72,10 +82,12 @@ ExecStart=${EXEC_START}
 Environment=MODEL_ROUTER_PORT=${PORT}
 Environment=MODEL_ROUTER_BACKEND_PORT=${BACKEND_PORT}
 Environment=MODEL_ROUTER_IDLE_SEC=${IDLE_SEC}
-Environment=MODEL_ROUTER_DIR=${MAIN_DIR}
-Environment=MODEL_ROUTER_LLAMA_SERVE_SH=${MAIN_DIR}/stacks/gguf-stack/serve-llama.sh
-Environment=MODEL_ROUTER_BONSAI_SERVE_SH=${MAIN_DIR}/stacks/bonsai-stack/serve-bonsai.sh
-Environment=MODEL_ROUTER_QWEN4_SERVE_SH=${MAIN_DIR}/stacks/qwen4-stack/serve-qwen4.sh
+Environment="MODEL_ROUTER_DIR=${DATA_ROOT}"
+Environment="MODEL_ROUTER_INSTALL_DIR=${MAIN_DIR}"
+Environment="MODEL_ROUTER_LLAMA_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
+Environment="MODEL_ROUTER_BONSAI_SERVE_SH=${MAIN_DIR}/launchers/prism/serve.sh"
+Environment="MODEL_ROUTER_QWEN4_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
+Environment="MODEL_ROUTER_STRATA_SERVE_SH=${MAIN_DIR}/launchers/strata/serve.sh"
 Environment=MODEL_ROUTER_BONSAI_IMAGE=${BONSAI_IMAGE}
 Environment=MODEL_ROUTER_QWEN4_IMAGE=${QWEN4_IMAGE}
 Environment=DOTNET_ROOT=/usr/lib64/dotnet
@@ -91,6 +103,11 @@ if (( PRINT )); then
   unit
   exit 0
 fi
+
+# Create the data root before the first boot so the router/launcher never race
+# on it. Best effort: FUSE/NTFS may ignore modes.
+mkdir -p "$DATA_ROOT" "$DATA_ROOT/cache" "$DATA_ROOT/data/logs" \
+  "$DATA_ROOT/data/strata" "$DATA_ROOT/models" 2>/dev/null || true
 
 mkdir -p "$UNIT_DIR" 2>/dev/null || true
 if [[ ! -w "$UNIT_DIR" ]]; then

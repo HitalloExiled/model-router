@@ -11,7 +11,7 @@ using System.Text.Json.Nodes;
 //
 // Env:
 //   E2E_BASE        backend base URL (default http://127.0.0.1:18092)
-//   E2E_MODEL       alias the launcher registered (default qwen4-iq4xs-2x128k)
+//   E2E_MODEL       alias the launcher registered (default qwen4:UD-IQ4_XS:2x128k)
 //   E2E_SHIFT       none|append|head|mid (default mid)
 //   E2E_RUNS        independent runs, each with its own salt (default 3)
 //   E2E_LINES       filler lines in P (default 7000, ~100K tokens)
@@ -20,7 +20,7 @@ using System.Text.Json.Nodes;
 //   E2E_OUT         optional JSONL file (also printed to stdout)
 
 string baseUrl = (Environment.GetEnvironmentVariable("E2E_BASE") ?? "http://127.0.0.1:18092").TrimEnd('/');
-string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "qwen4-iq4xs-2x128k";
+string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "qwen4:UD-IQ4_XS:2x128k";
 string shift = (Environment.GetEnvironmentVariable("E2E_SHIFT") ?? "mid").ToLowerInvariant();
 int runs = int.Parse(Environment.GetEnvironmentVariable("E2E_RUNS") ?? "3");
 int lines = int.Parse(Environment.GetEnvironmentVariable("E2E_LINES") ?? "7000");

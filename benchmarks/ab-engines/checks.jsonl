@@ -1,0 +1,13 @@
+{"id":"tool-1","kind":"tool","name":"get_weather","args":{"city":"Paris"}}
+{"id":"tool-2","kind":"tool","name":"get_weather","args":{"city":"Tokyo"}}
+{"id":"tool-3","kind":"tool","name":"get_time","args":{"timezone":"America/Sao_Paulo"}}
+{"id":"tool-4","kind":"tool","name":"search_docs","args":{"query":"slot cache"}}
+{"id":"tool-5","kind":"tool","name":"get_weather","args":{"city":"Lisbon"}}
+{"id":"tool-6","kind":"tool","name":"convert_units","args":{"value":10,"from":["km","kilometers"],"to":["mi","miles"]}}
+{"id":"tool-7","kind":"tool","name":"get_time","args":{"timezone":"Europe/Berlin"}}
+{"id":"tool-8","kind":"tool","name":"search_docs","args":{"query":"prefill gate"}}
+{"id":"tool-9","kind":"tool","name":"convert_units","args":{"value":72,"from":["f","fahrenheit"],"to":["c","celsius"]}}
+{"id":"tool-10","kind":"tool","name":"get_weather","args":{"city":"New York"}}
+{"id":"vision-1","kind":"vision","word":"ROUTER42"}
+{"id":"vision-2","kind":"vision","word":"VISION7"}
+{"id":"vision-3","kind":"vision","word":"ABC123"}

@@ -6,10 +6,10 @@ using System.Text.Json.Nodes;
 // compaction override against a running router. reasoning_tokens is not
 // reported by the backend, so reasoning_content length is the proxy.
 //
-//   E2E_BASE=http://127.0.0.1:18090 E2E_MODEL=bonsai-2.5-27b-quad128 \
+//   E2E_BASE=http://127.0.0.1:18090 E2E_MODEL=bonsai-2.5:PTQ1_0-mtp:4x128k \
 //   E2E_SAMPLES=3 dotnet run probes/effort.cs
 string baseUrl = Environment.GetEnvironmentVariable("E2E_BASE") ?? "http://127.0.0.1:18090";
-string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "bonsai-2.5-27b-quad128";
+string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "bonsai-2.5:PTQ1_0-mtp:4x128k";
 int samples = int.TryParse(Environment.GetEnvironmentVariable("E2E_SAMPLES"), out var s) && s > 0 ? s : 3;
 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
 Console.WriteLine($"effort probe: model={model} base={baseUrl} samples={samples}");

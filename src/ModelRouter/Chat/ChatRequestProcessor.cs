@@ -24,7 +24,9 @@ public sealed class ChatRequestProcessor
             var route = Routing.For(decoded);
             bool needVision = Media.Has(decoded);
             profile = route.Profile;
-            var norm = Effort.Normalize(path, body, route, profile);
+            string? engine = string.IsNullOrEmpty(profile)
+                ? null : Engines.Plan(profile).Effective;
+            var norm = Effort.Normalize(path, body, route, profile, engine);
             forwardBody = norm.NewBody;
             wantMmproj = route.WantMmproj || norm.WantMmproj;
             effort = norm.Meta.Describe();

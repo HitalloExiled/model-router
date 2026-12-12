@@ -9,8 +9,8 @@
 set -euo pipefail
 
 router="${MODEL_ROUTER_URL:-http://127.0.0.1:18090/v1}"
-first="qwen3.8-gguf-range"
-second="bonsai-2.5-27b-quad128"
+first="qwen3.8:IQ3_S-gsq-rco:1x96k"
+second="bonsai-2.5:PTQ1_0-mtp:4x128k"
 
 while (( $# )); do
   case "$1" in

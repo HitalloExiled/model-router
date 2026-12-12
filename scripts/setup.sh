@@ -4,13 +4,13 @@
 #
 # What it does:
 #   1. Checks prerequisites (docker, nvidia-smi, nvidia-docker runtime).
-#   2. Ensures Docker images for both stacks:
+#   2. Ensures Docker images for all families:
 #        ghcr.io/ggml-org/llama.cpp:server-cuda  (pulled from ghcr.io)
 #        bonsai-llama-4090:sm89               (built from external/prism-ml submodule)
-#   3. Checks model artifacts for both stacks (see scripts/download-models.sh).
+#   3. Checks model artifacts for all families (see scripts/download-models.sh).
 #   4. Installs systemd user unit: model-router.net.service
 #   5. Starts/enables the router so model serving works on demand.
-#   6. Verifies /health and runs each stack's check.sh.
+#   6. Verifies /health and runs each engine's check.sh.
 #
 # Safe to re-run: every step is idempotent.
 #
@@ -30,19 +30,9 @@ export LC_ALL=C LC_NUMERIC=C
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
-PARENT_DIR="$(cd -- "${ROOT_DIR}/.." && pwd)"
 
-# Stacks are plain directories in ROOT_DIR/stacks; fall back to sibling checkouts.
-resolve_stack() {
-  local d
-  for d in "${ROOT_DIR}/stacks/$1" "${ROOT_DIR}/$1" "${PARENT_DIR}/$1" "${PARENT_DIR}/model-router/$1"; do
-    if [[ -d "$d" ]] && [[ -n "$(ls -A "$d" 2>/dev/null)" ]]; then printf '%s' "$d"; return; fi
-  done
-  printf '%s' "${PARENT_DIR}/$1"
-}
-GGUF_STACK="$(resolve_stack gguf-stack)"
-BONSAI_STACK="$(resolve_stack bonsai-stack)"
-QWEN4_STACK="$(resolve_stack qwen4-stack)"
+# One launcher per family, grouped by engine under launchers/<engine>/.
+LAUNCHERS="${ROOT_DIR}/launchers"
 MODEL_ROUTER="${ROOT_DIR}"
 # The router is the .NET 11 AOT port (single-file ELF); MODEL_ROUTER_BIN
 # overrides the binary path.
@@ -152,9 +142,9 @@ if ! docker image inspect "${BONSAI_IMAGE}" >/dev/null 2>&1; then
   fi
   bonsai_tag="$(git -C "${ROOT_DIR}/external/prism-ml" describe --tags 2>/dev/null || printf 'unknown')"
   log "Building ${BONSAI_IMAGE} from external/prism-ml (${bonsai_tag}, ~4 min)..."
-  # The Dockerfile lives in stacks/ but the context is the repo root so that
+  # The Dockerfile lives in launchers/prism/ but the context is the repo root so that
   # COPY external/prism-ml/ sees the fork (see the root .dockerignore).
-  ( cd "${ROOT_DIR}" && docker build -f "${BONSAI_STACK}/Dockerfile" \
+  ( cd "${ROOT_DIR}" && docker build -f "${LAUNCHERS}/prism/Dockerfile" \
       --build-arg PRISM_TAG="${bonsai_tag}" -t "${BONSAI_IMAGE}" . )
 fi
 if [[ -z "$(docker image inspect \
@@ -173,17 +163,17 @@ docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' \
 # ---------------------------------------------------------------------------
 log "Checking model artifacts..."
 
-GGUF_DIR="${MODEL_ROUTER_GGUF_DIR:-${GGUF_STACK}/models}"
-BONSAI_DIR="${MODEL_ROUTER_BONSAI_DIR:-${BONSAI_STACK}/models}"
-QWEN4_DIR="${MODEL_ROUTER_QWEN4_DIR:-${QWEN4_STACK}/models}"
+DATA_ROOT="${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}"
+MODELS_DIR="${MODEL_ROUTER_MODELS_DIR:-${DATA_ROOT}/models}"
+GGUF_DIR="${MODELS_DIR}/Qwen3.8-27B/IQ3_S-gsq-rco"
+BONSAI_DIR="${MODELS_DIR}/Bonsai-2.5-27B/PTQ1_0-mtp"
+QWEN4_DIR="${MODELS_DIR}/Qwen4-35B-A3B"
 GGUF_BASE="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
 GGUF_MTP="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
 GGUF_MM="${GGUF_DIR}/mmproj-Qwen3.8-27B-BF16.gguf"
 BONSAI_BASE="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
 BONSAI_MM="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
-# Qwen4_DIR may be the quant root (UD-IQ4_XS/ below it) or a single quant dir.
 QWEN4_IQ4_DIR="${QWEN4_DIR}/UD-IQ4_XS"
-[[ -d "${QWEN4_IQ4_DIR}" ]] || QWEN4_IQ4_DIR="${QWEN4_DIR}"
 QWEN4_IQ4="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 QWEN4_ENGRAM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
 QWEN4_MM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-mmproj-F16.gguf"
@@ -204,7 +194,7 @@ missing() {
 
 if [[ "${MISSING}" -eq 1 ]]; then
   printf '\n' >&2
-  printf 'Download the missing artifacts (~81 GB for the three stacks):\n' >&2
+  printf 'Download the missing artifacts (~81 GB for the three families):\n' >&2
   printf '  %s/scripts/download-models.sh all\n' "${ROOT_DIR}" >&2
   printf '  # or one stack: gguf | bonsai | qwen4\n' >&2
 fi
@@ -221,6 +211,7 @@ fi
 # ExecStart, the KillMode/TimeoutStopSec shutdown contract and the qwen4 env.
 # Keeping a second heredoc here is what let the installed unit drift.
 log "Installing systemd user unit: model-router.net.service"
+export MODEL_ROUTER_DIR="${DATA_ROOT}"
 export MODEL_ROUTER_BONSAI_IMAGE="${BONSAI_IMAGE}"
 export MODEL_ROUTER_QWEN4_IMAGE="${QWEN4_IMAGE}"
 bash "${SCRIPT_DIR}/setup-service.sh" \
@@ -244,12 +235,12 @@ for i in $(seq 1 60); do
 done
 
 # ---------------------------------------------------------------------------
-# 5b. Validate stacks
+# 5b. Validate families
 # ---------------------------------------------------------------------------
-log "Running stack validation checks..."
-bash "${GGUF_STACK}/check.sh" 2>&1 | tail -1
-bash "${BONSAI_STACK}/check.sh" 2>&1 | tail -1
-bash "${QWEN4_STACK}/check.sh" 2>&1 | tail -1
+log "Running family validation checks..."
+bash "${LAUNCHERS}/llama.cpp/check.sh" 2>&1 | tail -1
+bash "${LAUNCHERS}/prism/check.sh" 2>&1 | tail -1
+bash "${LAUNCHERS}/strata/check.sh" 2>&1 | tail -1
 
 # ---------------------------------------------------------------------------
 # 6. Report
@@ -261,30 +252,18 @@ echo "Backend:  http://127.0.0.1:${BACKEND_PORT}/health"
 echo "Unit:     systemctl --user {start,stop,status} model-router.net.service"
 echo "Logs:     journalctl --user -u model-router.net.service -f"
 echo
-echo "Stacks:"
-echo "  gguf-stack:   ${GGUF_STACK}"
-echo "  bonsai-stack: ${BONSAI_STACK}"
-echo "  model-router: ${ROOT_DIR}"
+echo "Engines:"
+echo "  llama.cpp:    ${LAUNCHERS}/llama.cpp/serve.sh"
+echo "  prism:        ${LAUNCHERS}/prism/serve.sh"
+echo "  strata:       ${LAUNCHERS}/strata/serve.sh"
+echo "  router:       ${ROOT_DIR}"
 echo
-echo "Pick a model in OpenCode:"
-echo "  llama.cpp/qwen3.8-gguf-speed   (64K, MTP, 92 tok/s)"
-echo "  llama.cpp/qwen3.8-gguf-range   (96K ctx)"
-echo "  llama.cpp/qwen3.8-gguf-max     (256K ctx)"
-echo "  llama.cpp/qwen3.8-gguf-duo128  (2x128K parallel)"
-echo "  llama.cpp/qwen3.8-gguf-quad    (4x64K parallel)"
-echo "  llama.cpp/qwen3.8-gguf-single192  (192K ctx, MTP)"
-echo "  prism/bonsai-2.5-27b-max      (ternary, 256K ctx)"
-echo "  prism/bonsai-2.5-27b-duo256   (ternary, 2x256K parallel)"
-echo "  prism/bonsai-2.5-27b-duo200   (ternary, 2x200K parallel, MTP)"
-echo "  prism/bonsai-2.5-27b-trio256  (ternary, 3x256K parallel, max)"
-echo "  prism/bonsai-2.5-27b-trio200  (ternary, 3x200K, ~4 GiB headroom)"
-echo "  prism/bonsai-2.5-27b-duo128   (ternary, 2x128K)"
-echo "  prism/bonsai-2.5-27b-quad128  (ternary, 4x128K)"
-echo "  prism/bonsai-2.5-27b-penta128 (ternary, 5x128K)"
-echo "  prism/bonsai-2.5-27b-hexa128  (ternary, 6x128K, max 128K)"
-echo "  prism/bonsai-2.5-27b-hexa64   (ternary, 6x64K, MTP)"
-echo "  prism/bonsai-2.5-27b-octo64   (ternary, 8x64K)"
-echo "  prism/bonsai-2.5-27b-vision   (ternary, 64K + mmproj)"
+echo "Pick a model in OpenCode (provider 'local'):"
+echo "  local/qwen3.8:IQ3_S-gsq-rco:{1x64k,1x96k,1x200k,1x256k,2x96k,2x128k,4x64k,1x64k-vision}"
+echo "  local/bonsai-2.5:PTQ1_0-mtp:{1x256k,2x256k,2x200k,3x256k,3x200k,2x128k,4x128k,5x128k,6x128k,6x64k,8x64k,1x64k-vision}"
+echo "  local/qwen4:UD-IQ4_XS:2x128k   (default)"
+echo "  local/qwen4:UD-IQ3_XXS:{1x128k,1x200k,1x256k}"
+echo "  local/qwen4:GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,3x128k,4x128k}  (opt-in)"
 echo
 echo "Run in the foreground (debugging, no systemd):"
 echo "  ${ROOT_DIR}/scripts/run-router.sh"

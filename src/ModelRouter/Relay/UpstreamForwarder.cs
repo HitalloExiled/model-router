@@ -8,7 +8,8 @@ public sealed class UpstreamForwarder
     private readonly HttpClient _http;
     public UpstreamForwarder(HttpClient http) => _http = http;
 
-    public async Task ForwardAsync(HttpContext ctx, string method, string path, byte[]? body, bool retryable)
+    public async Task ForwardAsync(HttpContext ctx, string method, string path, byte[]? body,
+        bool retryable, string? bearer = null)
     {
         var ct = ctx.RequestAborted;
         for (int attempt = 0; attempt <= RouterDefaults.MaxRetries; attempt++)
@@ -17,6 +18,11 @@ public sealed class UpstreamForwarder
             foreach (var header in ctx.Request.Headers)
             {
                 if (HeaderPolicy.IsSkipped(header.Key)) continue;
+                // The backend key is the router's, not the client's: drop the
+                // incoming Authorization and inject the one for this engine.
+                if (bearer is not null
+                    && header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
+                    continue;
                 try
                 {
                     foreach (var v in header.Value) req.Headers.Add(header.Key, v);
@@ -27,6 +33,8 @@ public sealed class UpstreamForwarder
                     Console.WriteLine($"[relay] dropped header '{header.Key}': {ex.Message}");
                 }
             }
+            if (bearer is not null)
+                req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {bearer}");
             if (body is { Length: > 0 })
             {
                 var content = new ByteArrayContent(body);

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 
 string baseUrl = Environment.GetEnvironmentVariable("E2E_BASE") ?? "http://127.0.0.1:18090";
-string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "qwen3.8-gguf-single200";
+string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "qwen3.8:IQ3_S-gsq-rco:1x200k";
 int lines = int.Parse(Environment.GetEnvironmentVariable("E2E_PREFILL_LINES") ?? "800");
 string prompt = string.Join("\n", Enumerable.Range(0, lines).Select(i => $"line {i}: the quick brown fox jumps over the lazy dog"));
 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };

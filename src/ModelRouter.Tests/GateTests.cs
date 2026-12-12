@@ -24,6 +24,21 @@ public class GateTests
         Assert.False(p.Generating);
         Assert.Equal(4096, p.InFlight);
     }
+    [Fact] public void SlotPhaseStrataShape()
+    {
+        // Strata's parallel=1 /slots entry carries only id, n_ctx,
+        // is_processing and n_prompt_tokens; the llama.cpp cache fields are
+        // absent. It must still parse and expose the held conversation size.
+        var s = JsonNode.Parse("{\"id\":0,\"n_ctx\":262144,\"is_processing\":false,\"n_prompt_tokens\":7023}");
+        var p = Gate.SlotPhase(s);
+        Assert.NotNull(p);
+        Assert.Equal(0, p!.Id);
+        Assert.Equal(7023, p.PromptLen);
+        Assert.False(p.Prefilling);
+        Assert.False(p.Generating);
+        Assert.Equal(0, p.Cached);
+        Assert.Equal(0, p.Processed);
+    }
     [Fact] public void PrefixKeySamePrefix()
     {
         var p2 = JsonNode.Parse("{\"model\":\"x\",\"stream\":true,\"messages\":[{\"role\":\"system\",\"content\":\"rules\"},{\"role\":\"user\",\"content\":\"first\"},{\"role\":\"assistant\",\"content\":\"answer\"},{\"role\":\"user\",\"content\":\"next\"}]}");

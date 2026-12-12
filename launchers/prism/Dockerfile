@@ -2,7 +2,7 @@
 #
 # Stock llama.cpp cannot run the PTQ1_0/PQ2_0 packs: it rejects PTQ1_0/PQ2_0 as
 # unknown types and silently mis-loads legacy Q2_0, emitting garbage. The
-# org.prismml.ternary label below is what serve-bonsai.sh gates on.
+# org.prismml.ternary label below is what launchers/prism/serve.sh gates on.
 #
 # The fork is the `external/prism-ml/` submodule of the model-router repo: its
 # gitlink IS the pin, so `git submodule update --init external/prism-ml`
@@ -10,7 +10,7 @@
 # hard-codes a commit; the tag is only stamped into the image for provenance,
 # read from the gitlink at build time. Build from the repo root, because the
 # context must contain external/prism-ml/:
-#   docker build -f stacks/bonsai-stack/Dockerfile \
+#   docker build -f launchers/prism/Dockerfile \
 #     --build-arg PRISM_TAG="$(git -C external/prism-ml describe --tags)" \
 #     -t bonsai-llama-4090:sm89 .
 # (models/, slot-cache/ and .git dirs are excluded by the root .dockerignore)

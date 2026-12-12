@@ -1,4 +1,4 @@
-# Build context for stacks/bonsai-stack/Dockerfile. Build from the repo root
+# Build context for launchers/prism/Dockerfile. Build from the repo root
 # so COPY external/prism-ml/ sees the fork. Only the fork is needed: keep
 # models/, slot-cache/ and the git metadata out of the context.
 *

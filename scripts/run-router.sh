@@ -21,21 +21,18 @@ set -euo pipefail
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/env.sh"
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-parent="$(cd -- "$root/.." && pwd)"
+# Launchers are grouped by engine: llama.cpp/, prism/, strata/.
+launchers_dir="$root/launchers"
 # The router is the .NET 11 AOT port (single-file ELF).
 router_bin="${MODEL_ROUTER_BIN:-$root/src/ModelRouter/bin/Release/net11.0/linux-x64/publish/model-router}"
-
-stack() {
-  local d
-  for d in "$root/stacks/$1" "$root/$1" "$parent/$1" "$parent/model-router/$1"; do
-    if [[ -d "$d" ]] && [[ -n "$(ls -A "$d" 2>/dev/null)" ]]; then printf '%s' "$d"; return; fi
-  done
-  printf '%s' "$parent/$1"
-}
 
 port="${MODEL_ROUTER_PORT:-18090}"
 backend_port="${MODEL_ROUTER_BACKEND_PORT:-8080}"
 idle="${MODEL_ROUTER_IDLE_SEC:-21600}"
+# Data root: cache/, data/ and models/ derive from it (see Paths.cs). Safe to
+# run without any override; set MODEL_ROUTER_DIR to reuse a real install.
+: "${MODEL_ROUTER_DIR:=${XDG_DATA_HOME:-$HOME/.local/share}/model-router}"
+export MODEL_ROUTER_DIR
 
 while (( $# )); do
   case "$1" in
@@ -69,14 +66,12 @@ if command -v docker >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
   printf 'warning: docker is not reachable; the router will start but cannot boot a backend\n' >&2
 fi
 
-export MODEL_ROUTER_LLAMA_SERVE_SH="${MODEL_ROUTER_LLAMA_SERVE_SH:-$(stack gguf-stack)/serve-llama.sh}"
-export MODEL_ROUTER_BONSAI_SERVE_SH="${MODEL_ROUTER_BONSAI_SERVE_SH:-$(stack bonsai-stack)/serve-bonsai.sh}"
-export MODEL_ROUTER_QWEN4_SERVE_SH="${MODEL_ROUTER_QWEN4_SERVE_SH:-$(stack qwen4-stack)/serve-qwen4.sh}"
-# Artifact dirs and image names stay on the MODEL_ROUTER_* names they ship with:
-# the serve scripts in stacks/ read them.
-export MODEL_ROUTER_GGUF_DIR="${MODEL_ROUTER_GGUF_DIR:-$(stack gguf-stack)/models}"
-export MODEL_ROUTER_BONSAI_DIR="${MODEL_ROUTER_BONSAI_DIR:-$(stack bonsai-stack)/models}"
-export MODEL_ROUTER_QWEN4_DIR="${MODEL_ROUTER_QWEN4_DIR:-$(stack qwen4-stack)/models}"
+export MODEL_ROUTER_LLAMA_SERVE_SH="${MODEL_ROUTER_LLAMA_SERVE_SH:-$launchers_dir/llama.cpp/serve.sh}"
+export MODEL_ROUTER_BONSAI_SERVE_SH="${MODEL_ROUTER_BONSAI_SERVE_SH:-$launchers_dir/prism/serve.sh}"
+export MODEL_ROUTER_QWEN4_SERVE_SH="${MODEL_ROUTER_QWEN4_SERVE_SH:-$launchers_dir/llama.cpp/serve.sh}"
+export MODEL_ROUTER_STRATA_SERVE_SH="${MODEL_ROUTER_STRATA_SERVE_SH:-$launchers_dir/strata/serve.sh}"
+# One data root: the launchers append <FamilyDir>/<variant> to its models/.
+# MODEL_ROUTER_MODELS_DIR/SLOT_DIR stay as one-off overrides for a bench copy.
 export MODEL_ROUTER_BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
 export MODEL_ROUTER_QWEN4_IMAGE="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 export MODEL_ROUTER_PORT="$port"
@@ -85,7 +80,7 @@ export MODEL_ROUTER_IDLE_SEC="$idle"
 
 printf 'router:  http://127.0.0.1:%s (backend :%s, idle %ss)\n' \
   "$port" "$backend_port" "$idle"
-printf 'logs:    this terminal; backend boot log: ~/.local/share/model-router/backend-boot.log\n'
+printf 'logs:    this terminal; backend boot log: %s/data/logs/backend-boot.log\n' "$MODEL_ROUTER_DIR"
 printf 'stop:    Ctrl-C\n\n'
 
 if [[ ! -x "$router_bin" ]]; then

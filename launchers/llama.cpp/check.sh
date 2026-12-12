@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# llama.cpp check: serve.sh syntax, profile/tier parsing, slot key, estimate
+# and dry-run forwarding for qwen3.8 and qwen4.
+set -euo pipefail
+
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf -- "$tmp"' EXIT
+
+bash -n "$root/serve.sh"
+
+# ---- slot key: geometry-scoped, stable, available before the image/model
+# gates (the router asks at stop/boot time). ----
+mkdir -p "$tmp/slot-cache"
+slot_key() {
+  MODEL_ROUTER_MODELS_DIR="$tmp/no-model" \
+    MODEL_ROUTER_SLOT_CACHE_DIR="$tmp/slot-cache" \
+    "$root/serve.sh" "$@"
+}
+k38="$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:1x96k --slot-key)"
+[[ "$k38" =~ ^qwen3\.8-[0-9a-f]{10}$ ]]
+[[ "$k38" == "$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:1x96k --slot-key)" ]]
+# Only <family>:<variant>:<tier> is accepted: no bare tier, no legacy name.
+! slot_key --profile 1x96k --slot-key >/dev/null 2>&1
+! slot_key --profile range --slot-key >/dev/null 2>&1
+! slot_key --profile qwen3.8:IQ3_S-gsq-rco --slot-key >/dev/null 2>&1
+# 1x96k and 1x256k share the weights file; ctx makes them different geometries.
+[[ "$k38" != "$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:1x256k --slot-key)" ]]
+[[ "$k38" != "$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:2x96k --slot-key)" ]]
+[[ "$k38" != "$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:1x96k --mmproj on --slot-key)" ]]
+
+k4="$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --slot-key)"
+[[ "$k4" =~ ^qwen4-[0-9a-f]{10}$ ]]
+[[ "$k4" == "$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --slot-key)" ]]
+for tier in 1x256k 1x384k 1x512k 2x128k 2x192k 3x128k 4x128k; do
+  [[ "$(slot_key --profile "qwen4:GSQ-RCO-IQ3_XXS:$tier" --slot-key)" =~ ^qwen4-[0-9a-f]{10}$ ]]
+done
+! slot_key --profile iq4xs-2x128k --slot-key >/dev/null 2>&1
+! slot_key --profile 2x128k --slot-key >/dev/null 2>&1
+! slot_key --profile qwen4:UD-IQ4_XS:200k --slot-key >/dev/null 2>&1
+! slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:5x128k --slot-key >/dev/null 2>&1
+! slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x768k --slot-key >/dev/null 2>&1
+# A family from the other engine is not this script's business.
+! slot_key --profile bonsai-2.5:PTQ1_0-mtp:1x256k --slot-key >/dev/null 2>&1
+[[ "$k4" != "$(slot_key --profile qwen4:UD-IQ3_XXS:1x128k --slot-key)" ]]
+[[ "$k4" != "$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --parallel 1 --slot-key)" ]]
+[[ "$k4" != "$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --context 524288 --slot-key)" ]]
+[[ "$k4" != "$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --mmproj on --slot-key)" ]]
+# Same total KV with a different slot split must not collide.
+[[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x128k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:3x128k --slot-key)" ]]
+[[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x384k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:3x128k --slot-key)" ]]
+[[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x512k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:4x128k --slot-key)" ]]
+
+# ---- image pins (parsed from the script; a tag lookup would not prove the
+# exact build is present locally). ----
+img38="$(sed -n 's/^llama_image="${MODEL_ROUTER_LLAMA_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
+img4="$(sed -n 's/^qwen4_image="${MODEL_ROUTER_QWEN4_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
+img38="${img38:-ghcr.io/ggml-org/llama.cpp:server-cuda}"
+img4="${img4:-ghcr.io/ggml-org/llama.cpp}"
+
+# ---- qwen3.8 file math (needs the pinned image for the inspect gate) ----
+if command -v docker >/dev/null 2>&1 && docker image inspect "$img38" >/dev/null 2>&1; then
+  mkdir -p -- "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco"
+  truncate -s 1G "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
+  truncate -s 12G "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
+  truncate -s 100M "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/mmproj-Qwen3.8-27B-BF16.gguf"
+  run38() {
+    MODEL_ROUTER_MODELS_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+      "$root/serve.sh" "$@"
+  }
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:1x96k --dry-run | grep -q -- '--alias qwen3.8:IQ3_S-gsq-rco:1x96k'
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:1x96k --estimate | grep -q '~11765 MiB'
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:2x96k --dry-run | grep -q -- '--no-kv-unified'
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:2x128k --dry-run | grep -q -- '--no-kv-unified'
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:4x64k --dry-run | grep -q -- '--parallel 4'
+  for tier in 1x64k 1x200k; do
+    out="$(run38 --profile "qwen3.8:IQ3_S-gsq-rco:$tier" --dry-run)"
+    grep -q -- '--spec-type draft-mtp' <<<"$out"
+    grep -q -- '--spec-draft-n-max 3' <<<"$out"
+  done
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:1x256k --dry-run | grep -qv -- '--spec-type'
+  # The vision tier loads the encoder even without an explicit flag.
+  run38 --profile qwen3.8:IQ3_S-gsq-rco:1x64k-vision --dry-run | grep -q -- '--mmproj'
+fi
+
+# ---- qwen4 file math (needs the pinned image for the inspect gate) ----
+if command -v docker >/dev/null 2>&1 && docker image inspect "$img4" >/dev/null 2>&1; then
+  mkdir -p "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS" "$tmp/gguf/Qwen4-35B-A3B/UD-IQ3_XXS" "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS"
+  truncate -s 20516282464 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+  truncate -s 11520258240 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+  truncate -s 899283200 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-mmproj-F16.gguf"
+  truncate -s 17214963808 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+  truncate -s 15537914144 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+  truncate -s 21760487616 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+  truncate -s 899283200 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-mmproj-F16.gguf"
+
+  run4() {
+    MODEL_ROUTER_MODELS_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+      "$root/serve.sh" "$@"
+  }
+
+  run4 --profile qwen4:UD-IQ4_XS:2x128k --estimate | grep -qE '~[0-9]+ MiB'
+  run4 --profile qwen4:UD-IQ4_XS:2x128k --dry-run | grep -q -- '--alias qwen4:UD-IQ4_XS:2x128k'
+  out="$(run4 --profile qwen4:UD-IQ4_XS:2x128k --dry-run)"
+  grep -q -- '--parallel 2' <<<"$out"
+  grep -q -- '-ncmoe 16' <<<"$out"
+  grep -q -- '--moe-cache-mib 2560' <<<"$out"
+  grep -q -- '--spec-type draft-mtp' <<<"$out"
+  grep -q -- '--spec-draft-n-max 1' <<<"$out"
+  grep -q -- '-ot per_layer_token_embd=CPU' <<<"$out"
+  grep -q -- '--slot-save-path /slot-cache' <<<"$out"
+
+  out="$(run4 --profile qwen4:UD-IQ3_XXS:1x128k --dry-run)"
+  grep -q -- '--alias qwen4:UD-IQ3_XXS:1x128k' <<<"$out"
+  grep -q -- '--parallel 1' <<<"$out"
+  grep -q -- '-c 131072' <<<"$out"
+  ! grep -q -- '-ncmoe' <<<"$out"
+
+  # Every GSQ tier is the same shard: ctx is the TOTAL pool and --parallel is
+  # the slot count of the tier (2x192k = 393216/2, 3x128k = 393216/3).
+  for spec in 1x256k:262144:1 1x384k:393216:1 1x512k:524288:1 \
+              2x128k:262144:2 2x192k:393216:2 3x128k:393216:3 4x128k:524288:4; do
+    tier="${spec%%:*}"; rest="${spec#*:}"
+    want_ctx="${rest%%:*}"; want_par="${rest##*:}"
+    out="$(run4 --profile "qwen4:GSQ-RCO-IQ3_XXS:$tier" --dry-run)"
+    grep -q -- "--alias qwen4:GSQ-RCO-IQ3_XXS:$tier" <<<"$out"
+    grep -q -- "-c $want_ctx" <<<"$out"
+    grep -q -- "--parallel $want_par" <<<"$out"
+    ! grep -q -- '-ncmoe' <<<"$out"
+    grep -q -- '--spec-type draft-mtp' <<<"$out"
+    grep -q -- '-ot per_layer_token_embd=CPU' <<<"$out"
+    grep -q -- '--slot-save-path /slot-cache' <<<"$out"
+  done
+
+  out="$(run4 --profile qwen4:UD-IQ3_XXS:1x256k --dry-run)"
+  grep -q -- '-c 262144' <<<"$out"
+fi
+
+printf '%s\n' 'llama.cpp checks passed.'

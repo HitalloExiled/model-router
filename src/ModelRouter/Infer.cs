@@ -12,58 +12,66 @@ public static class Infer
         string[] toks = args.Split(' ', System.StringSplitOptions.RemoveEmptyEntries);
 
         // llama.cpp: the routing name rides on --alias (its entrypoint, not an
-        // arg, is what runs llama-server).
+        // arg, is what runs llama-server). The alias is the model id (or a
+        // legacy alias), so resolve it exactly and only fall through to the
+        // shape heuristics for a container that predates both.
         for (int i = 0; i < toks.Length; i++)
         {
             string t = toks[i];
             if (t == "--alias" && i + 1 < toks.Length)
-                return ModelParser.Parse(toks[i + 1]).Profile;
-            if (t.StartsWith("--alias="))
+            {
+                string? id = ModelParser.TryResolveId(toks[i + 1]);
+                if (id is not null) return id;
+            }
+            else if (t.StartsWith("--alias="))
             {
                 int eq = t.IndexOf('=');
-                return ModelParser.Parse(t[(eq + 1)..]).Profile;
+                string? id = ModelParser.TryResolveId(t[(eq + 1)..]);
+                if (id is not null) return id;
             }
         }
 
-        // llama.cpp without an alias: fall back to shape heuristics.
+        // llama.cpp without a recognizable alias: fall back to shape heuristics.
         if (args.Contains("Ternary-Bonsai"))
         {
+            const string b = "bonsai-2.5:PTQ1_0-mtp:";
             if (args.Contains("--parallel 8"))
-                return "bonsai-octo64";
+                return b + "8x64k";
             if (args.Contains("--parallel 4"))
-                return "bonsai-quad128";
+                return b + "4x128k";
             if (args.Contains("--parallel 6"))
                 return args.Contains("-c 393216") || args.Contains("--ctx-size 393216")
-                    ? "bonsai-hexa64" : "bonsai-hexa128";
+                    ? b + "6x64k" : b + "6x128k";
             if (args.Contains("--parallel 5"))
-                return "bonsai-penta128";
+                return b + "5x128k";
             if (args.Contains("--parallel 3"))
                 return args.Contains("-c 614400") || args.Contains("--ctx-size 614400")
-                    ? "bonsai-trio200" : "bonsai-trio256";
+                    ? b + "3x200k" : b + "3x256k";
             if (args.Contains("--parallel 2"))
                 return args.Contains("-c 524288") || args.Contains("--ctx-size 524288")
-                    ? "bonsai-duo256"
+                    ? b + "2x256k"
                     : args.Contains("-c 409600") || args.Contains("--ctx-size 409600")
-                        ? "bonsai-duo200" : "bonsai-duo128";
+                        ? b + "2x200k" : b + "2x128k";
             if (args.Contains("mmproj"))
-                return "bonsai-vision";
-            return "bonsai-max";
+                return b + "1x64k-vision";
+            return b + "1x256k";
         }
 
+        const string q = "qwen3.8:IQ3_S-gsq-rco:";
         if (args.Contains("--parallel 8"))
-            return "gguf-quad";
+            return q + "4x64k";
         if (args.Contains("--parallel 4"))
-            return "gguf-quad";
+            return q + "4x64k";
         if (args.Contains("--parallel 2"))
-            return args.Contains("262144") ? "gguf-duo128" : "gguf-duo";
+            return args.Contains("262144") ? q + "2x128k" : q + "2x96k";
         if (args.Contains("-c 262144") || args.Contains("--ctx-size 262144"))
-            return "gguf-max";
+            return q + "1x256k";
         if (args.Contains("mtp.gguf"))
-            return "gguf-speed";
+            return q + "1x64k";
         if (args.Contains("mmproj"))
-            return "gguf-vision";
+            return q + "1x64k-vision";
         if (args.Contains("-m "))
-            return "gguf-range";
+            return q + "1x96k";
         return null;
     }
 }

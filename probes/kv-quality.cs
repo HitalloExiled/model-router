@@ -19,7 +19,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 
 string baseUrl = (Environment.GetEnvironmentVariable("E2E_BASE") ?? "http://127.0.0.1:8080").TrimEnd('/');
-string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "bonsai-duo200";
+string model = Environment.GetEnvironmentVariable("E2E_MODEL") ?? "bonsai-2.5:PTQ1_0-mtp:2x200k";
 string tag = Environment.GetEnvironmentVariable("E2E_TAG") ?? "run";
 int lines = int.Parse(Environment.GetEnvironmentVariable("E2E_LINES") ?? "6600");
 int seed = int.Parse(Environment.GetEnvironmentVariable("E2E_SEED") ?? "1234");

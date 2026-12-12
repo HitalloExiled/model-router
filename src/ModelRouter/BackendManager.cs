@@ -3,12 +3,21 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using ModelRouter.Configuration;
 
 namespace ModelRouter;
 
 // Ok: the requested tier is serving. Busy: the running tier is still streaming
 // and the drain timed out (503, retry). Failed: the backend did not start.
-public enum BeginStatus { Ok, Busy, Failed }
+public enum BeginStatus
+{
+    Ok,
+    Busy,
+    // Host MemAvailable is below MemoryGuard.FloorMib: the request is refused
+    // (and an idle backend unloaded) so the host never runs out of memory.
+    LowMemory,
+    Failed,
+}
 
 // Manages the single resident backend (llama.cpp GGUF or Bonsai). Mirrors
 // python: state dict + lock, backend_containers / healthy / stop /
@@ -23,50 +32,29 @@ public sealed class BackendManager : IAsyncDisposable
 {
     // ---- configuration (env, same defaults as python) ----
 
-    private static string ResolveRouterDir()
-    {
-        var fromEnv = Environment.GetEnvironmentVariable("MODEL_ROUTER_DIR");
-        if (!string.IsNullOrEmpty(fromEnv)) return fromEnv;
-        // Walk up from the assembly location to the repo root (stacks/ or Makefile).
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null)
-        {
-            if (Directory.Exists(Path.Combine(dir.FullName, "stacks"))
-                || File.Exists(Path.Combine(dir.FullName, "Makefile")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            "Projetos", "My", "model-router-dotnet-aot");
-    }
+    // Persistent layout (data root, cache, models, logs). Model id handling and
+    // the checkout are separate concerns: see RouterPaths.InstallDir.
+    public static readonly RouterPaths Layout = RouterPaths.FromEnvironment(AppContext.BaseDirectory);
 
-    public static readonly string RouterDir = ResolveRouterDir();
-
-    private static string ResolveStackDir(string name)
-    {
-        // Layout: <RouterDir>/stacks/<name>; fall back to the legacy
-        // <RouterDir>/<name> (e.g. an empty stacks/ in a worktree) and then a
-        // sibling checkout (~/Projetos/My/<name>).
-        var inside = Path.Combine(RouterDir, "stacks", name);
-        if (Directory.Exists(inside) && Directory.EnumerateFileSystemEntries(inside).Any())
-            return inside;
-        var legacy = Path.Combine(RouterDir, name);
-        if (Directory.Exists(legacy) && Directory.EnumerateFileSystemEntries(legacy).Any())
-            return legacy;
-        var parent = Path.GetDirectoryName(Path.GetDirectoryName(RouterDir)) ?? RouterDir;
-        return Path.Combine(parent, name);
-    }
+    // Launchers are grouped by engine: launchers/<engine>/<family>.sh. The
+    // engine is part of the path so the process pick is explicit and the
+    // strata launcher can never be confused with a family launcher. The unit
+    // sets the SERVE_SH env vars explicitly; these are the local-run defaults.
+    private static string LauncherPath(string engine, string name)
+        => Path.Combine(Layout.InstallDir, "launchers", engine, name);
 
     public static readonly string GgufServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_LLAMA_SERVE_SH")
-        ?? Path.Combine(ResolveStackDir("gguf-stack"), "serve-llama.sh");
+        ?? LauncherPath("llama.cpp", "serve.sh");
     public static readonly string BonsaiServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_SERVE_SH")
-        ?? Path.Combine(ResolveStackDir("bonsai-stack"), "serve-bonsai.sh");
+        ?? LauncherPath("prism", "serve.sh");
     public static readonly string Qwen4Serve = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_QWEN4_SERVE_SH")
-        ?? Path.Combine(ResolveStackDir("qwen4-stack"), "serve-qwen4.sh");
+        ?? LauncherPath("llama.cpp", "serve.sh");
+    public static readonly string StrataServe = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_STRATA_SERVE_SH")
+        ?? LauncherPath("strata", "serve.sh");
     // Pinned by digest: per-build server-cuda-bXXXX tags stopped at b12429, so the
     // mutable tag is the only channel. Digest below is b12464 (revision d3c3e24);
     // rollback is ghcr.io/ggml-org/llama.cpp:server-cuda-b12375.
@@ -82,6 +70,8 @@ public sealed class BackendManager : IAsyncDisposable
     // default, so the container image matches this list exactly.
     public static readonly string Qwen4Image = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_QWEN4_IMAGE") ?? Profiles.DefaultQwen4Image;
+    public static readonly string StrataImage = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_STRATA_IMAGE") ?? Profiles.DefaultStrataImage;
 
     public static readonly int RouterPort =
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_PORT") ?? "18090");
@@ -96,16 +86,28 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly double DrainTimeoutSec = double.Parse(
         Environment.GetEnvironmentVariable("MODEL_ROUTER_DRAIN_TIMEOUT") ?? "300");
 
-    // Boot log lives under ~/.local/share (NOT /tmp): the router may run in a
-    // mount namespace with a private /tmp, which would hide the log.
-    private static readonly string LogDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "model-router");
+    // Logs live under <data>/logs (NOT /tmp): the router may run in a mount
+    // namespace with a private /tmp, which would hide the log.
+    public static readonly string LogDir = Layout.LogDir;
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
-    private static readonly string[] BackendImages = { LlamaImage, BonsaiImage, Qwen4Image };
+    private static readonly string[] BackendImages =
+        { LlamaImage, BonsaiImage, Qwen4Image, StrataImage };
 
     // ---- slot persistence ----
-    public static readonly string SlotDir = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_SLOT_DIR") ?? Path.Combine(RouterDir, "slot-cache");
+    public static readonly string SlotDir = Layout.SlotDir;
+    // Each engine keeps its dumps where its server reads them: llama.cpp gets
+    // the dir through the launcher env, Strata through --slot-save-path
+    // (launchers/strata/serve.sh mounts /data/Strata-data/slots there).
+    public static string SlotDirFor(string? engine) =>
+        engine == Engines.Strata
+            ? Path.Combine(Layout.StrataDir, "Strata-data", "slots")
+            : SlotDir;
+    // Strata saves/restores only at parallel=1: with batch slots the server
+    // answers 501 (requests do not hold the FIFO and share the engine's
+    // control lines) and the slot API only addresses slot 0.
+    private static bool SlotPersistencePossible(string engine, string profile) =>
+        engine != Engines.Strata
+        || (Profiles.Slots.TryGetValue(profile, out int n) && n == 1);
     // Restore outcome per boot, on disk (never mixed with the launcher's boot
     // log) and in /health: a failed restore must not be silent again.
     public static readonly string SlotLog = Path.Combine(LogDir, "slot-restore.log");
@@ -116,7 +118,7 @@ public sealed class BackendManager : IAsyncDisposable
         int.Parse(Environment.GetEnvironmentVariable("MODEL_ROUTER_SLOT_IO_TIMEOUT") ?? "300");
     // Slot dumps are keyed by boot geometry, not weights file: ask the launcher
     // for its --slot-key once per (profile, mmproj) and reuse it.
-    private readonly ConcurrentDictionary<(string Profile, bool Mmproj), string> _slotKeys = new();
+    private readonly ConcurrentDictionary<(string Profile, bool Mmproj, string Engine), string> _slotKeys = new();
 
     // ---- prefill admission gate ----
     private static readonly bool prefillGate = EnvironmentFlag("MODEL_ROUTER_PREFILL_GATE", "1");
@@ -138,6 +140,15 @@ public sealed class BackendManager : IAsyncDisposable
     private readonly SemaphoreSlim _lock = new(1, 1);
     private string? _profile;
     private bool _profileMmproj;
+    // Effective engine of the resident backend (null while idle). The requested
+    // engine is global (Engines.Requested); the effective one can differ after
+    // a boot falls back to the family's native engine.
+    private string? _engine;
+    private string? _engineFallback;
+    // Model key -> reason the requested engine fell back in this process. The
+    // resident backend remembers only its own reason (_engineFallback); the
+    // map keeps a fallback from thrashing between engines on later turns.
+    private readonly ConcurrentDictionary<string, string> _fallbackByModel = new(StringComparer.Ordinal);
     // 1 when this process only adopted a backend it did not launch. Such a
     // process must not stop it on exit (a second router for debugging would
     // otherwise kill the shared backend).
@@ -154,6 +165,11 @@ public sealed class BackendManager : IAsyncDisposable
 
     public string? Profile => _profile;
     public bool ProfileMmproj => _profileMmproj;
+    // /health and the relay read these. When idle the requested engine is the
+    // best answer (there is no resident backend to describe).
+    public string Engine => _engine ?? Engines.Requested;
+    public string? EngineFallback => _engineFallback;
+    public bool IsStrata => _engine == Engines.Strata;
     public bool Busy => Volatile.Read(ref _busy) != 0;
     public int Active => Volatile.Read(ref _active);
     public int SlotsRestored => Volatile.Read(ref _slotsRestored);
@@ -182,6 +198,33 @@ public sealed class BackendManager : IAsyncDisposable
 
     private HttpClient SlotHttp =>
         _slotHttp ??= new HttpClient { Timeout = TimeSpan.FromSeconds(slotIoTimeout) };
+
+    // Strata writes <data>/api-key (0600) on first boot. The router reads the
+    // same file and injects it on its internal calls and on the relay, so the
+    // key is never duplicated in config. Null when the file does not exist yet.
+    public string? ApiKey => ReadApiKey();
+
+    private static string? ReadApiKey()
+    {
+        try
+        {
+            string path = Path.Combine(Layout.StrataDir, "api-key");
+            if (!File.Exists(path)) return null;
+            string key = File.ReadAllText(path).Trim();
+            return key.Length == 0 ? null : key;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void AddBearer(HttpRequestMessage req)
+    {
+        string? key = ReadApiKey();
+        if (key is not null)
+            req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {key}");
+    }
 
     // ---- container / health discovery (lock-free, external only) ----
 
@@ -215,12 +258,54 @@ public sealed class BackendManager : IAsyncDisposable
         return ids.Count > 0 ? ids[^1] : null;
     }
 
-    public async Task<bool> IsBackendHealthyAsync()
+    // A timed-out or crashed launcher can leave its container behind (the
+    // docker run client dies, the server keeps holding the backend port). Kill
+    // this engine's containers before the next attempt so it can bind and so
+    // the retry does not fight a half-booted engine for VRAM. The Strata
+    // launcher labels its containers model-router.engine=strata; the other
+    // launchers do not, so for them this is a no-op.
+    private async Task KillBackendContainersAsync(string engine)
     {
+        var (rc, stdout) = await RunAsync(new[]
+        {
+            "docker", "ps", "-q", "--filter", $"label=model-router.engine={engine}"
+        }, 60);
+        if (rc != 0) return;
+        var ids = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        if (ids.Length == 0) return;
+        Log($"removing orphan container(s) {string.Join(" ", ids)} engine={engine}");
+        await RunAsync(new[] { "docker", "rm", "-f" }.Concat(ids).ToArray(), 120);
+    }
+
+    public async Task<bool> IsBackendHealthyAsync(string? engine = null)
+    {
+        engine ??= _engine;
         try
         {
-            using var resp = await HttpClient.GetAsync($"http://127.0.0.1:{BackendPort}/health", CancellationToken.None);
-            return resp.StatusCode == System.Net.HttpStatusCode.OK;
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get, $"http://127.0.0.1:{BackendPort}/health");
+            // The Strata image requires the key on its API surface; sending it
+            // on /health is harmless when it does not.
+            if (engine == Engines.Strata) AddBearer(req);
+            using var resp = await HttpClient.SendAsync(
+                req, HttpCompletionOption.ResponseHeadersRead, CancellationToken.None);
+            if (resp.StatusCode != System.Net.HttpStatusCode.OK) return false;
+            // llama.cpp answers 200 only when it can serve. Strata answers 200
+            // before the weights are loaded, so 200 alone is not readiness.
+            if (engine != Engines.Strata) return true;
+            try
+            {
+                using var stream = await resp.Content.ReadAsStreamAsync();
+                var raw = await ReadUpToAsync(stream, 65536);
+                var node = JsonNode.Parse(Encoding.UTF8.GetString(raw));
+                if (node is JsonObject o && o["loaded"] is JsonValue lv
+                    && lv.TryGetValue<bool>(out bool loaded))
+                    return loaded;
+            }
+            catch { }
+            // No loaded field: treat the 200 as ready (older builds).
+            return true;
         }
         catch
         {
@@ -230,12 +315,14 @@ public sealed class BackendManager : IAsyncDisposable
 
     // ---- low-level ops (assume Lock held) ----
 
-    private async Task DoStopBackendAsync()
+    private async Task DoStopBackendAsync(bool saveSlots = true)
     {
         // Warm slots are saved before the stop: a restart otherwise costs a
         // full re-prefill. Best effort, skipped entirely when the backend is
-        // already gone.
-        if (await IsBackendHealthyAsync())
+        // already gone. A text->vision swap on the same tier skips the save:
+        // the next boot uses a different slot key (mmproj is in it), so that
+        // dump can never serve this swap.
+        if (saveSlots && await IsBackendHealthyAsync())
             await SaveSlotCacheAsync();
         var ids = await GetBackendContainersAsync();
         if (ids.Count > 0)
@@ -246,6 +333,8 @@ public sealed class BackendManager : IAsyncDisposable
         }
         _profile = null;
         _profileMmproj = false;
+        _engine = null;
+        _engineFallback = null;
         Volatile.Write(ref _adopted, 0);
         Interlocked.Exchange(ref _backendSinceTicks, 0);
         PrefixCache.Clear();
@@ -276,58 +365,64 @@ public sealed class BackendManager : IAsyncDisposable
     }
 
     // Returns the argv for a profile, or null when the launcher is not wired.
-    public List<string>? LaunchCommand(string profile, bool wantMmproj)
+    // The model id is the launcher's --profile verbatim; the launcher validates
+    // <family>:<variant>, extracts the tier and uses the id as --alias.
+    public List<string>? LaunchCommand(string profile, bool wantMmproj, string? engine = null)
     {
-        if (Profiles.BonsaiFiles.ContainsKey(profile))
-        {
-            if (!File.Exists(BonsaiServe)) return null;
-            var args = new List<string>
+        // One launcher per engine; the family picks the native script and only
+        // the engine knows whether it serves that family. The model id is still
+        // the launcher's --profile verbatim.
+        engine ??= Engines.Plan(profile).Effective;
+        string? serve = engine == Engines.Strata
+            ? StrataServe
+            : Profiles.Family(profile) switch
             {
-                BonsaiServe, "--profile", RemovePrefix(profile, "bonsai-"),
-                "--port", BackendPort.ToString(),
+                ModelCatalog.Bonsai => BonsaiServe,
+                ModelCatalog.Qwen4 => Qwen4Serve,
+                ModelCatalog.Qwen38 => GgufServe,
+                _ => null,
             };
-            if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }
-            return args;
-        }
-        if (Profiles.Qwen4Files.ContainsKey(profile))
+        if (serve is null || !File.Exists(serve)) return null;
+        var args = new List<string>
         {
-            if (!File.Exists(Qwen4Serve)) return null;
-            var args = new List<string>
-            {
-                Qwen4Serve, "--profile", RemovePrefix(profile, "qwen4-"),
-                "--port", BackendPort.ToString(),
-            };
-            if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }
-            return args;
-        }
-        if (Profiles.GgufFiles.ContainsKey(profile))
-        {
-            if (!File.Exists(GgufServe)) return null;
-            var args = new List<string>
-            {
-                GgufServe, "--profile", RemovePrefix(profile, "gguf-"),
-                "--port", BackendPort.ToString(),
-            };
-            if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }
-            return args;
-        }
-        return null;
+            serve, "--profile", profile,
+            "--port", BackendPort.ToString(),
+        };
+        if (wantMmproj) { args.Add("--mmproj"); args.Add("on"); }
+        return args;
     }
 
-    // Mirror of python's str.removeprefix: only strips the prefix when it is at
-    // the start. This build has no 3-arg Replace.
-    private static string RemovePrefix(string s, string p) =>
-        s.StartsWith(p, StringComparison.Ordinal) ? s.Substring(p.Length) : s;
-
-    private async Task<bool> DoStartBackendAsync(string profile, bool wantMmproj)
+    // Env the launcher needs to find the same paths the router uses. The data
+    // root is the only override a normal install sets; hand every launcher the
+    // derived dirs explicitly so it never has to guess.
+    private static void ApplyLauncherEnv(ProcessStartInfo psi, string engine)
     {
-        Log($"starting profile {profile} want_mmproj={wantMmproj}");
+        psi.Environment["MODEL_ROUTER_SLOT_CACHE_DIR"] = SlotDirFor(engine);
+        psi.Environment["MODEL_ROUTER_MODELS_DIR"] = Layout.ModelsDir;
+        if (engine == Engines.Strata)
+        {
+            psi.Environment["MODEL_ROUTER_STRATA_DATA_DIR"] = Layout.StrataDir;
+            // Same image the router lists in BackendImages, even when the unit
+            // only pinned the router side.
+            psi.Environment["MODEL_ROUTER_STRATA_IMAGE"] = StrataImage;
+        }
+    }
+
+    private enum StartOutcome { Loaded, Incompatible, Failed }
+
+    // One boot attempt with one engine. Returns Incompatible only for the
+    // fast-fail exit code (architecture/weights rejected before loading);
+    // every other failure is transient and must not poison the cache.
+    private async Task<(StartOutcome Outcome, string? Reason)> TryStartEngineAsync(
+        string profile, bool wantMmproj, string engine)
+    {
+        Log($"starting profile {profile} engine={engine} want_mmproj={wantMmproj}");
         Directory.CreateDirectory(LogDir);
-        var argv = LaunchCommand(profile, wantMmproj);
+        var argv = LaunchCommand(profile, wantMmproj, engine);
         if (argv is null || argv.Count == 0)
         {
-            Log($"profile {profile} has no launcher wired yet");
-            return false;
+            Log($"profile {profile} has no launcher wired for engine {engine}");
+            return (StartOutcome.Failed, $"engine {engine} launcher not wired");
         }
 
         var psi = new ProcessStartInfo
@@ -338,71 +433,168 @@ public sealed class BackendManager : IAsyncDisposable
             RedirectStandardError = true,
         };
         foreach (var arg in argv.Skip(1)) psi.ArgumentList.Add(arg);
-        // Both serve scripts mount this dir and pass --slot-save-path, so a
-        // warm slot survives the restart.
-        psi.Environment["MODEL_ROUTER_SLOT_CACHE_DIR"] = SlotDir;
+        ApplyLauncherEnv(psi, engine);
 
         var proc = new Process { StartInfo = psi };
 
         // Launcher output goes to the boot log (evidence, never DEVNULL).
         // This build's FileStream.WriteAsync only accepts ReadOnlyMemory<byte>,
-        // so we relay through a StreamWriter (string overload).
+        // so we relay through a StreamWriter (string overload). The previous
+        // boot is rotated first: a failed boot must survive the retry that
+        // overwrites this file.
+        RotateBootLog();
         using var logWriter = new StreamWriter(File.Create(BootLog));
+        string? lastStdout = null;
+        string? lastStderr = null;
+        var bootAt = DateTime.UtcNow;
         proc.Start();
         var outReader = proc.StandardOutput;
         var errReader = proc.StandardError;
-        _ = Task.Run(async () =>
+        var relayTask = Task.Run(async () =>
         {
             try
             {
                 string? line;
                 while ((line = await outReader.ReadLineAsync()) is not null)
+                {
+                    lastStdout = line;
+                    BootPhase(profile, engine, line, bootAt);
                     await logWriter.WriteAsync(line + Environment.NewLine);
+                }
             }
             catch { }
             try
             {
                 string? line;
                 while ((line = await errReader.ReadLineAsync()) is not null)
+                {
+                    lastStderr = line;
+                    BootPhase(profile, engine, line, bootAt);
                     await logWriter.WriteAsync(line + Environment.NewLine);
+                }
             }
             catch { }
         });
 
-        var t0 = DateTime.UtcNow;
+        var t0 = bootAt;
         while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(BootTimeout))
         {
             if (proc.HasExited)
             {
-                Log($"launcher for {profile} exited rc={proc.ExitCode} (see {BootLog}); aborting boot");
-                return false;
+                // Give the relay a moment to capture the last line the image
+                // printed; that line is the fallback reason.
+                await Task.WhenAny(relayTask, Task.Delay(2000));
+                int rc = proc.ExitCode;
+                string reason = (lastStderr ?? lastStdout ?? "").Trim();
+                if (reason.Length == 0) reason = $"launcher exit {rc}";
+                Log($"launcher for {profile} engine={engine} exited rc={rc} "
+                    + $"after {(DateTime.UtcNow - t0).TotalSeconds:F1}s "
+                    + $"(see {BootLog}); aborting boot");
+                // The launcher may be gone while its container is not.
+                await KillBackendContainersAsync(engine);
+                return (engine == Engines.Strata && rc == Engines.ExitIncompatible
+                    ? StartOutcome.Incompatible : StartOutcome.Failed, reason);
             }
-            if (await IsBackendHealthyAsync())
+            if (await IsBackendHealthyAsync(engine))
             {
                 _profile = profile;
                 _profileMmproj = wantMmproj;
+                _engine = engine;
                 Volatile.Write(ref _adopted, 0);
                 Interlocked.Exchange(ref _backendSinceTicks, DateTime.UtcNow.Ticks);
-                Log($"profile {profile} listening");
-                await RestoreSlotCacheAsync(profile, wantMmproj);
-                return true;
+                Log($"profile {profile} listening engine={engine} "
+                    + $"after {(DateTime.UtcNow - t0).TotalSeconds:F1}s");
+                await RestoreSlotCacheAsync(profile, wantMmproj, engine);
+                return (StartOutcome.Loaded, null);
             }
             await Task.Delay(3000);
         }
-        Log($"profile {profile} failed to listen in {BootTimeout}s");
+        Log($"profile {profile} engine={engine} failed to listen in {BootTimeout}s");
+        // Kill the docker client and then the container it would otherwise
+        // leave running (the client is the process tree root, not the server).
+        try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+        await KillBackendContainersAsync(engine);
+        return (StartOutcome.Failed, "boot timeout");
+    }
+
+    // Boot the requested engine; when Strata cannot run these weights, fall
+    // back to the family's native engine in the same boot (no second drain:
+    // the failed attempt never served). Only exit 4 is cached as a definitive
+    // incompatibility; other failures are retried after a restart.
+    private async Task<bool> DoStartBackendAsync(
+        string profile, bool wantMmproj, EnginePlan plan, string desired)
+    {
+        if (desired != plan.Effective)
+        {
+            // This process already fell back for these weights. Stay on the
+            // native engine instead of thrashing between engines.
+            string why = plan.Fallback
+                ?? (_fallbackByModel.TryGetValue(Engines.ModelKey(profile), out var known)
+                    ? known : "requested engine unavailable");
+            _fallbackByModel[Engines.ModelKey(profile)] = why;
+            _engineFallback = why;
+            var (again, failed) = await TryStartEngineAsync(profile, wantMmproj, desired);
+            if (again == StartOutcome.Loaded) return true;
+            Log($"native fallback for {profile} failed: {failed ?? "unknown"}");
+            return false;
+        }
+
+        var (outcome, reason) = await TryStartEngineAsync(profile, wantMmproj, desired);
+        if (outcome == StartOutcome.Loaded)
+        {
+            // Resident is on the planned engine; keep only a cached fallback
+            // reason if the plan itself is the fallback.
+            _engineFallback = plan.Fallback;
+            return true;
+        }
+
+        if (desired != Engines.Strata || plan.Native == Engines.Strata)
+            return false;
+
+        string fallbackReason = reason ?? "strata boot failed";
+        if (outcome == StartOutcome.Incompatible)
+            Engines.MarkUnsupported(profile, fallbackReason);
+        Log($"engine strata failed for {profile} ({fallbackReason}); "
+            + $"falling back to {plan.Native}");
+        _engineFallback = fallbackReason;
+        _fallbackByModel[Engines.ModelKey(profile)] = fallbackReason;
+
+        // The failed launcher exited; wait for the port to free before the
+        // native boot binds it (docker teardown race).
+        var t0 = DateTime.UtcNow;
+        while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(30))
+        {
+            if (!await IsBackendHealthyAsync(Engines.Strata)) break;
+            await Task.Delay(1000);
+        }
+        var (native, nativeWhy) = await TryStartEngineAsync(profile, wantMmproj, plan.Native);
+        if (native == StartOutcome.Loaded)
+        {
+            Log($"fallback engine={plan.Native} listening for {profile} "
+                + $"(requested strata: {fallbackReason})");
+            return true;
+        }
+        Log($"native fallback for {profile} failed: {nativeWhy ?? "unknown"}");
         return false;
     }
 
     // Mirrors python ensure_backend. Assumes Lock held.
     public async Task<BeginStatus> EnsureBackendAsync(string profile, bool wantMmproj)
     {
+        var plan = Engines.Plan(profile);
+        string desired = plan.Effective;
+        // A previous boot in this process fell back for these weights: keep
+        // the native engine resident instead of retrying Strata on every turn.
+        if (desired == Engines.Strata && _fallbackByModel.ContainsKey(Engines.ModelKey(profile)))
+            desired = plan.Native;
+
         var name = _profile;
         var curMmproj = _profileMmproj;
         var container = await GetBackendContainerAsync();
-        var healthy = await IsBackendHealthyAsync();
+        var healthy = await IsBackendHealthyAsync(_engine);
         var existing = container is not null || healthy;
 
-        bool same = Routing.SameBackend(name, curMmproj, profile, wantMmproj);
+        bool same = Routing.SameBackend(name, curMmproj, _engine, profile, wantMmproj, desired);
         if (same && existing)
             return BeginStatus.Ok;
 
@@ -411,7 +603,10 @@ public sealed class BackendManager : IAsyncDisposable
             if (!await Drain.WaitAsync(() => Volatile.Read(ref _active),
                     TimeSpan.FromSeconds(DrainTimeoutSec), TimeSpan.FromMilliseconds(250), Log))
                 return BeginStatus.Busy;
-            await DoStopBackendAsync();
+            bool saveSlots = Routing.SaveSlotsOnSwap(name, curMmproj, profile, wantMmproj);
+            if (!saveSlots)
+                Log("swap drops the slot dump: text->vision changes the slot key");
+            await DoStopBackendAsync(saveSlots);
         }
 
         // Wait for the port to actually free (teardown races). If it never
@@ -420,17 +615,30 @@ public sealed class BackendManager : IAsyncDisposable
         var t0 = DateTime.UtcNow;
         while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(120))
         {
-            if (await IsBackendHealthyAsync())
+            if (await IsBackendHealthyAsync(desired))
                 await Task.Delay(2000);
             else
                 break;
         }
-        if (await IsBackendHealthyAsync())
+        if (await IsBackendHealthyAsync(desired))
         {
             Log($"backend port still in use after 120s; refusing to start {profile}");
             return BeginStatus.Failed;
         }
-        return await DoStartBackendAsync(profile, wantMmproj)
+        // A swap that drops the old backend still must not boot the new one into
+        // a host that is already under the floor: the boot itself is the largest
+        // allocation in the system.
+        MemoryGuard.Sample();
+        if (MemoryGuard.BelowFloor)
+        {
+            Log($"refusing to boot {profile}: mem available {MemoryGuard.AvailableMib} MiB "
+                + $"< floor {MemoryGuard.FloorMib} MiB");
+            return BeginStatus.LowMemory;
+        }
+        bool startMmproj = Routing.StartMmproj(curMmproj, name, profile, wantMmproj);
+        if (startMmproj != wantMmproj)
+            Log($"keeping mmproj across the tier change (request wanted {wantMmproj})");
+        return await DoStartBackendAsync(profile, startMmproj, plan, desired)
             ? BeginStatus.Ok : BeginStatus.Failed;
     }
 
@@ -444,6 +652,29 @@ public sealed class BackendManager : IAsyncDisposable
         await _lock.WaitAsync();
         try
         {
+            // Admission control: never start new work below the host floor.
+            // If the resident backend is idle it is the largest reclaimable
+            // consumer, so unload it and re-sample; only refuse if the host is
+            // still under the floor after that.
+            MemoryGuard.Sample();
+            if (MemoryGuard.BelowFloor)
+            {
+                if (Volatile.Read(ref _active) == 0 && _profile is not null)
+                {
+                    Log($"mem available {MemoryGuard.AvailableMib} MiB below floor "
+                        + $"{MemoryGuard.FloorMib} MiB: unloading {_profile} before "
+                        + (profile is null ? "the next request" : profile));
+                    await DoStopBackendAsync();
+                    MemoryGuard.Sample();
+                }
+                if (MemoryGuard.BelowFloor)
+                {
+                    Log($"mem available {MemoryGuard.AvailableMib} MiB still below floor "
+                        + $"{MemoryGuard.FloorMib} MiB: refusing "
+                        + (profile ?? "request"));
+                    return BeginStatus.LowMemory;
+                }
+            }
             if (profile is not null && Profiles.ProfilesSet.Contains(profile))
             {
                 Volatile.Write(ref _busy, 1);
@@ -511,6 +742,58 @@ public sealed class BackendManager : IAsyncDisposable
         }, ct);
     }
 
+    // ---- memory watch (the proactive half of the admission guard) ----
+    // Sample every 5 s, log the warn transition once, and unload an idle
+    // backend when the host crosses the floor. One lock hold covers the
+    // decision and the stop, so a request cannot slip in between.
+    public Task MemoryWatchAsync(CancellationToken ct)
+    {
+        var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        return Task.Run(async () =>
+        {
+            bool warned = false;
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    if (!await timer.WaitForNextTickAsync(ct)) break;
+                    var (_, available) = MemoryGuard.Sample();
+                    if (available <= 0) continue;
+
+                    bool belowWarn = available < MemoryGuard.WarnMib;
+                    if (belowWarn && !warned)
+                    {
+                        warned = true;
+                        Log($"memory watch: available {available} MiB "
+                            + $"(warn {MemoryGuard.WarnMib}, floor {MemoryGuard.FloorMib})");
+                    }
+                    else if (!belowWarn)
+                    {
+                        warned = false;
+                    }
+
+                    if (available >= MemoryGuard.FloorMib) continue;
+
+                    await _lock.WaitAsync(ct);
+                    try
+                    {
+                        if (Volatile.Read(ref _active) == 0 && _profile is not null)
+                        {
+                            Log($"memory watch: available {available} MiB < floor "
+                                + $"{MemoryGuard.FloorMib} MiB, unloading {_profile}");
+                            await DoStopBackendAsync();
+                        }
+                    }
+                    finally
+                    {
+                        _lock.Release();
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }, ct);
+    }
+
     // ---- prefill gate ----
 
     public sealed record SlotStateSummary(bool Prefilling, bool Generating, List<Gate.SlotState> Slots);
@@ -519,8 +802,11 @@ public sealed class BackendManager : IAsyncDisposable
     {
         try
         {
-            using var resp = await HttpClient.GetAsync(
-                $"http://127.0.0.1:{BackendPort}/slots", CancellationToken.None);
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get, $"http://127.0.0.1:{BackendPort}/slots");
+            if (_engine == Engines.Strata) AddBearer(req);
+            using var resp = await HttpClient.SendAsync(
+                req, HttpCompletionOption.ResponseHeadersRead, CancellationToken.None);
             if (resp.StatusCode != System.Net.HttpStatusCode.OK) return null;
             using var stream = await resp.Content.ReadAsStreamAsync();
             var raw = await ReadUpToAsync(stream, 4 * 1024 * 1024);
@@ -547,7 +833,9 @@ public sealed class BackendManager : IAsyncDisposable
     // decodes a cold large prompt). Best effort: never fails a request.
     public async Task AdmitPrefillAsync(JsonObject decoded, byte[]? body, string? profile)
     {
-        if (!prefillGate) return;
+        // Strata's /slots semantics differ and its prefill is engine-managed;
+        // keep the admission gate off for it in v1.
+        if (!prefillGate || _engine == Engines.Strata) return;
         try
         {
             double est = (body?.Length ?? 0) / 3.5;
@@ -605,39 +893,47 @@ public sealed class BackendManager : IAsyncDisposable
     private async Task SaveSlotCacheAsync()
     {
         if (!slotPersist) return;
+        string? profile = _profile;
+        if (profile is null || !Profiles.ProfilesSet.Contains(profile)) return;
+        bool mmproj = _profileMmproj;
+        string engine = _engine ?? Engines.Plan(profile).Effective;
+        if (!SlotPersistencePossible(engine, profile))
+        {
+            Log($"slot save skipped: {engine} parallel>1 (the server answers 501)");
+            return;
+        }
+        string dir = SlotDirFor(engine);
         try
         {
-            string? profile = _profile;
-            bool mmproj = _profileMmproj;
             var phases = await BackendSlotStateAsync();
             if (phases is null) return;
             var infos = new List<SlotSaveInfo>();
             foreach (var s in phases.Slots)
                 infos.Add(new SlotSaveInfo(s.Id, s.Proc, s.PromptLen));
             var slots = Slots.ToSave(infos);
-            if (slots.Count == 0 || profile is null || !Profiles.ProfilesSet.Contains(profile))
+            if (slots.Count == 0)
                 return;
             // The cache dir normally exists. On the NTFS/FUSE drive a shutdown-time
             // mkdir can fail transiently with "access denied" even though the
             // directory is there (2026-12-06 19:45), which used to abort the
             // save; only a missing, uncreatable dir is fatal.
-            try { Directory.CreateDirectory(SlotDir); }
-            catch (Exception e) when (Directory.Exists(SlotDir))
+            try { Directory.CreateDirectory(dir); }
+            catch (Exception e) when (Directory.Exists(dir))
             {
                 Log($"slot cache mkdir failed ({e.Message}); saving to the existing dir");
             }
-            long free = FreeBytes(SlotDir);
+            long free = FreeBytes(dir);
             if (free < 8L * 1024 * 1024 * 1024)
             {
                 Log($"slot save skipped: only {free / (1024 * 1024 * 1024)} GiB free");
                 return;
             }
-            string key = await SlotKeyAsync(profile, mmproj);
+            string key = await SlotKeyAsync(profile, mmproj, engine);
             var kept = new HashSet<string>();
             foreach (var sid in slots)
             {
                 string name = Slots.FileName(key, sid);
-                string path = Path.Combine(SlotDir, name);
+                string path = Path.Combine(dir, name);
                 DateTime? before = FileMtimeUtc(path);
                 var (ok, _, raw) = await SlotActionAsync("save", sid, name);
                 if (!ok)
@@ -648,20 +944,20 @@ public sealed class BackendManager : IAsyncDisposable
                     // touched the file: a failure before the write must keep the
                     // previous good dump.
                     if (Slots.DiscardFailedSave(before, FileMtimeUtc(path)))
-                        Slots.TryDelete(SlotDir, name, msg => Log(msg));
+                        Slots.TryDelete(dir, name, msg => Log(msg));
                     continue;
                 }
                 kept.Add(name);
                 long mib = 0;
                 try
                 {
-                    var fi = new FileInfo(Path.Combine(SlotDir, name));
+                    var fi = new FileInfo(Path.Combine(dir, name));
                     if (fi.Exists) mib = fi.Length / (1024 * 1024);
                 }
                 catch { }
                 Log($"slot {sid} saved to {name} ({mib} MiB)");
             }
-            Slots.Prune(SlotDir, slotDiskMib * 1024L * 1024L, kept, msg => Log(msg));
+            Slots.Prune(dir, slotDiskMib * 1024L * 1024L, kept, msg => Log(msg));
         }
         catch (Exception e)
         {
@@ -669,17 +965,24 @@ public sealed class BackendManager : IAsyncDisposable
         }
     }
 
-    private async Task RestoreSlotCacheAsync(string profile, bool wantMmproj)
+    private async Task RestoreSlotCacheAsync(string profile, bool wantMmproj, string engine)
     {
         Volatile.Write(ref _slotsRestored, 0);
         Volatile.Write(ref _lastRestoreError, null);
         Volatile.Write(ref _lastRestoreKey, null);
-        if (!slotPersist || !Profiles.ProfilesSet.Contains(profile)) return;
+        if (!slotPersist) return;
+        if (!Profiles.ProfilesSet.Contains(profile)) return;
         if (!Profiles.Slots.TryGetValue(profile, out int nSlots)) return;
+        if (!SlotPersistencePossible(engine, profile))
+        {
+            LogSlot($"profile={profile} engine={engine} slots={nSlots} restored=0 (parallel>1 answers 501)");
+            return;
+        }
+        string dir = SlotDirFor(engine);
         string[] names;
         try
         {
-            names = Directory.GetFiles(SlotDir)
+            names = Directory.GetFiles(dir)
                 .Select(Path.GetFileName)
                 .Where(n => n is not null)
                 .Select(n => n!)
@@ -691,7 +994,7 @@ public sealed class BackendManager : IAsyncDisposable
         }
         try
         {
-            string key = await SlotKeyAsync(profile, wantMmproj);
+            string key = await SlotKeyAsync(profile, wantMmproj, engine);
             Volatile.Write(ref _lastRestoreKey, key);
             var candidates = Slots.RestoreCandidates(key, nSlots, names);
             if (candidates.Count == 0)
@@ -717,7 +1020,7 @@ public sealed class BackendManager : IAsyncDisposable
                     // hold it: it can never restore into this geometry, so drop
                     // it instead of failing the same way on every boot.
                     if (Slots.DiscardInvalidRestore(status))
-                        Slots.TryDelete(SlotDir, name, msg => Log(msg));
+                        Slots.TryDelete(dir, name, msg => Log(msg));
                 }
             }
             Volatile.Write(ref _slotsRestored, restored);
@@ -734,20 +1037,20 @@ public sealed class BackendManager : IAsyncDisposable
     // Ask the launcher for the geometry key it will boot with (--slot-key).
     // Cached per (profile, mmproj): stop/restore happen under the backend lock,
     // but the cache is concurrent so a health read can never race a boot.
-    private async Task<string> SlotKeyAsync(string profile, bool wantMmproj)
+    private async Task<string> SlotKeyAsync(string profile, bool wantMmproj, string engine)
     {
-        var k = (profile, wantMmproj);
+        var k = (profile, wantMmproj, engine);
         if (_slotKeys.TryGetValue(k, out var cached)) return cached;
-        string value = await ComputeSlotKeyAsync(profile, wantMmproj);
+        string value = await ComputeSlotKeyAsync(profile, wantMmproj, engine);
         _slotKeys[k] = value;
         return value;
     }
 
-    private async Task<string> ComputeSlotKeyAsync(string profile, bool wantMmproj)
+    private async Task<string> ComputeSlotKeyAsync(string profile, bool wantMmproj, string engine)
     {
         try
         {
-            var argv = LaunchCommand(profile, wantMmproj);
+            var argv = LaunchCommand(profile, wantMmproj, engine);
             if (argv is { Count: > 0 })
             {
                 var psi = new ProcessStartInfo
@@ -760,7 +1063,8 @@ public sealed class BackendManager : IAsyncDisposable
                 foreach (var arg in argv.Skip(1)) psi.ArgumentList.Add(arg);
                 psi.ArgumentList.Add("--slot-key");
                 // Same slot dir as the launch, so no stray stack-local default.
-                psi.Environment["MODEL_ROUTER_SLOT_CACHE_DIR"] = SlotDir;
+                psi.Environment["MODEL_ROUTER_SLOT_CACHE_DIR"] = SlotDirFor(engine);
+                psi.Environment["MODEL_ROUTER_MODELS_DIR"] = Layout.ModelsDir;
                 using var proc = Process.Start(psi);
                 if (proc is not null)
                 {
@@ -804,6 +1108,7 @@ public sealed class BackendManager : IAsyncDisposable
             using var req = new HttpRequestMessage(
                 HttpMethod.Post, $"http://127.0.0.1:{BackendPort}/slots/{slotId}?action={action}")
             { Content = content };
+            if (_engine == Engines.Strata) AddBearer(req);
             using var resp = await SlotHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             using var stream = await resp.Content.ReadAsStreamAsync();
             var raw = await ReadUpToAsync(stream, 65536);
@@ -816,21 +1121,67 @@ public sealed class BackendManager : IAsyncDisposable
         }
     }
 
-    // ---- adopt (infer profile from a running container on start) ----
+    // ---- adopt (infer profile/engine from a running container on start) ----
     public async Task AdoptAsync()
     {
+        Log($"paths root={Layout.Root} install={Layout.InstallDir} models={Layout.ModelsDir} " +
+            $"cache={Layout.CacheDir} data={Layout.DataDir} slots={Layout.SlotDir} " +
+            $"strata={Layout.StrataDir} strataSlots={SlotDirFor(Engines.Strata)}");
         var cid = await GetBackendContainerAsync();
         if (cid is null) return;
-        var (rc, args) = await RunAsync(new[] { "docker", "inspect", "-f",
-            "{{join .Args \" \"}}", cid }, 60);
-        if (rc != 0) return;
-        var prof = Infer.InferProfile(args);
-        if (prof is null) return;
+
+        // Labels are the router's own statement of what runs. Fall back to the
+        // historical arg parsing for a container started by an older script.
+        string? labelProfile = null, labelEngine = null, labelMmproj = null;
+        var (lrc, labelText) = await RunAsync(new[] { "docker", "inspect", "-f",
+            "{{index .Config.Labels \"model-router.profile\"}}|"
+            + "{{index .Config.Labels \"model-router.engine\"}}|"
+            + "{{index .Config.Labels \"model-router.mmproj\"}}", cid }, 60);
+        if (lrc == 0)
+        {
+            var parts = labelText.Trim().Split('|');
+            if (parts.Length >= 3)
+            {
+                labelProfile = CleanLabel(parts[0]);
+                labelEngine = CleanLabel(parts[1]);
+                labelMmproj = CleanLabel(parts[2]);
+            }
+        }
+
+        string prof;
+        bool mmproj;
+        if (labelProfile is not null)
+        {
+            prof = labelProfile;
+            mmproj = labelMmproj == "on";
+        }
+        else
+        {
+            var (rc, args) = await RunAsync(new[] { "docker", "inspect", "-f",
+                "{{join .Args \" \"}}", cid }, 60);
+            if (rc != 0) return;
+            var inferred = Infer.InferProfile(args);
+            if (inferred is null) return;
+            prof = inferred;
+            mmproj = args.Contains("mmproj");
+        }
+
+        string? engine = labelEngine;
+        if (engine is null)
+        {
+            var (irc, image) = await RunAsync(new[] { "docker", "inspect", "-f",
+                "{{.Config.Image}}", cid }, 60);
+            engine = irc == 0 ? EngineOfImage(image.Trim()) : null;
+        }
+        engine ??= Engines.Plan(prof).Effective;
+
         await _lock.WaitAsync();
         try
         {
             _profile = prof;
-            _profileMmproj = args.Contains("mmproj");
+            _profileMmproj = mmproj;
+            _engine = engine;
+            _engineFallback = null;
             Volatile.Write(ref _adopted, 1);
             Interlocked.Exchange(ref _backendSinceTicks, DateTime.UtcNow.Ticks);
             // Adoption happens at startup: without this the idle watcher sees a
@@ -841,7 +1192,7 @@ public sealed class BackendManager : IAsyncDisposable
             try
             {
                 Volatile.Write(ref _lastRestoreKey,
-                    await SlotKeyAsync(prof, _profileMmproj));
+                    await SlotKeyAsync(prof, mmproj, engine));
             }
             catch { }
         }
@@ -849,7 +1200,24 @@ public sealed class BackendManager : IAsyncDisposable
         {
             _lock.Release();
         }
-        Log($"adopted running backend {cid} as {_profile} mmproj={_profileMmproj}");
+        Log($"adopted running backend {cid} as {_profile} engine={_engine} mmproj={_profileMmproj}");
+    }
+
+    // `docker inspect` prints the literal "<no value>" for a missing label.
+    private static string? CleanLabel(string raw)
+    {
+        raw = raw.Trim();
+        return raw.Length == 0 || raw == "<no value>" ? null : raw;
+    }
+
+    // Map the pinned image ref back to the engine that owns it. The digest is
+    // what BackendImages matches, so this is exact, not a tag guess.
+    private static string? EngineOfImage(string image)
+    {
+        if (image == StrataImage) return Engines.Strata;
+        if (image == BonsaiImage) return Engines.Prism;
+        if (image == LlamaImage || image == Qwen4Image) return Engines.LlamaCpp;
+        return null;
     }
 
     // ---- dispose ----
@@ -944,6 +1312,49 @@ public sealed class BackendManager : IAsyncDisposable
     {
         string s = Encoding.UTF8.GetString(raw);
         return s.Length <= 160 ? s : s[..160];
+    }
+
+    // Keep the last few boot logs. backend-boot.log is the current attempt and
+// the rotated files are the attempts it followed (fallback, timeout, crash):
+// the old writer truncated the only evidence of a failed boot on the retry.
+    private const int BootLogsKept = 8;
+
+    private static void RotateBootLog()
+    {
+        try
+        {
+            if (!File.Exists(BootLog)) return;
+            var fi = new FileInfo(BootLog);
+            if (fi.Length == 0) return;
+            string stamp = fi.LastWriteTimeUtc.ToString("yyyyMMdd-HHmmss");
+            string dest = Path.Combine(LogDir, $"backend-boot-{stamp}.log");
+            for (int i = 2; File.Exists(dest); i++)
+                dest = Path.Combine(LogDir, $"backend-boot-{stamp}-{i}.log");
+            File.Move(BootLog, dest);
+            var old = Directory.GetFiles(LogDir, "backend-boot-*.log")
+                .Select(p => new FileInfo(p))
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Skip(BootLogsKept)
+                .ToArray();
+            foreach (var f in old) f.Delete();
+        }
+        catch (Exception e)
+        {
+            Log($"boot log rotate skipped: {e.Message}");
+        }
+    }
+
+    // Turn the interesting lines of a boot into timestamped phases, so a slow
+    // switch can be split into "launcher/prepare" and "engine ready".
+    private static void BootPhase(string profile, string engine, string line, DateTime bootAt)
+    {
+        string t = line.Trim();
+        if (!t.StartsWith("Starting ", StringComparison.Ordinal)
+            && !t.StartsWith("ready:", StringComparison.Ordinal))
+            return;
+        if (t.Length > 160) t = t[..160];
+        Log($"boot phase {profile} engine={engine} "
+            + $"+{(DateTime.UtcNow - bootAt).TotalSeconds:F1}s: {t}");
     }
 
     private static void Log(string msg)

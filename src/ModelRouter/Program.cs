@@ -17,6 +17,7 @@ builder.Services.AddSingleton<UpstreamForwarder>();
 builder.Services.AddSingleton<RelayService>();
 builder.Services.AddSingleton<ChatRequestProcessor>();
 builder.Services.AddHostedService<IdleUnloadService>();
+builder.Services.AddHostedService<MemoryGuardService>();
 
 var app = builder.Build();
 

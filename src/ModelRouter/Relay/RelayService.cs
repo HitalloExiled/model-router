@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ModelRouter.Relay;
@@ -7,6 +9,13 @@ namespace ModelRouter.Relay;
 public sealed class RelayService
 {
     private static long _seq;
+
+    // Same escaping as Effort.Normalize: rewriting just the model field must
+    // not turn '+' or non-ASCII prompt text into \uXXXX escapes.
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
 
     private readonly BackendManager _backend;
     private readonly UpstreamForwarder _forwarder;
@@ -36,22 +45,49 @@ public sealed class RelayService
             Log($"[req {rid}] start fp={Gate.BodyHash(body)} "
                 + $"pfx={Gate.Short(Gate.PromptPrefixKey(decoded, profile))} "
                 + $"bytes={body.Length} msgs={msgs} est={(int)(body.Length / 3.5)} "
-                + $"profile={profile ?? "-"} model={model}"
+                + $"profile={profile ?? "-"} "
+                + $"engine={(profile is null ? _backend.Engine : Engines.Plan(profile).Effective)} "
+                + $"model={model}"
                 + (effort is null ? "" : $" {effort}"));
         }
         var begin = await _backend.BeginAsync(profile, wantMmproj);
         if (begin != BeginStatus.Ok)
         {
             string pj = profile is null ? "null" : $"\"{profile}\"";
-            int code = begin == BeginStatus.Busy ? 503 : 502;
+            // Busy (drain timeout) and LowMemory (host under the floor) are
+            // transient: 503 + Retry-After. A failed boot is a 502.
+            int code = begin is BeginStatus.Busy or BeginStatus.LowMemory ? 503 : 502;
             ctx.Response.StatusCode = code;
-            if (begin == BeginStatus.Busy) ctx.Response.Headers.RetryAfter = "30";
+            if (begin is BeginStatus.Busy or BeginStatus.LowMemory)
+                ctx.Response.Headers.RetryAfter = "30";
             ctx.Response.ContentType = "application/json";
-            await ctx.Response.WriteAsync(begin == BeginStatus.Busy
-                ? "{\"error\": \"backend busy: the running tier is still serving\"}"
-                : $"{{\"error\": \"backend profile {pj} failed to start\"}}");
-            Log($"[req {rid}] done status={code} dur={clock.Elapsed.TotalSeconds:F1}s");
+            string error = begin switch
+            {
+                BeginStatus.Busy =>
+                    "{\"error\": \"backend busy: the running tier is still serving\"}",
+                BeginStatus.LowMemory =>
+                    "{\"error\": \"host memory is below the floor: the backend was unloaded; retry shortly\"}",
+                _ => $"{{\"error\": \"backend profile {pj} failed to start\"}}",
+            };
+            await ctx.Response.WriteAsync(error);
+            Log($"[req {rid}] done status={code} engine={_backend.Engine} "
+                + $"dur={clock.Elapsed.TotalSeconds:F1}s");
             return;
+        }
+
+        // Strata owns a single internal model id and its own bearer key. The
+        // public catalog id stays what the client sent; only the upstream body
+        // is rewritten and the key replaces the client Authorization.
+        string? bearer = null;
+        if (_backend.IsStrata)
+        {
+            bearer = _backend.ApiKey;
+            if (decoded is not null && body is not null && profile is not null
+                && Profiles.StrataModelId(profile) is { } internalId)
+            {
+                decoded["model"] = internalId;
+                body = Encoding.UTF8.GetBytes(decoded.ToJsonString(JsonOptions));
+            }
         }
         try
         {
@@ -59,7 +95,7 @@ public sealed class RelayService
             // slot prefills. Parsing is best effort; a bad body must not fail it.
             if (decoded is not null && body is not null)
                 await _backend.AdmitPrefillAsync(decoded, body, profile);
-            await _forwarder.ForwardAsync(ctx, method, path, body, retryable);
+            await _forwarder.ForwardAsync(ctx, method, path, body, retryable, bearer);
         }
         catch (Exception ex)
         {
@@ -75,7 +111,8 @@ public sealed class RelayService
         finally
         {
             await _backend.EndAsync();
-            Log($"[req {rid}] done status={ctx.Response.StatusCode} dur={clock.Elapsed.TotalSeconds:F1}s");
+            Log($"[req {rid}] done status={ctx.Response.StatusCode} engine={_backend.Engine} "
+                + $"dur={clock.Elapsed.TotalSeconds:F1}s");
         }
     }
 

@@ -1,5 +1,6 @@
-using ModelRouter;
 using Xunit;
+
+namespace ModelRouter.Tests;
 
 public class InferTests
 {

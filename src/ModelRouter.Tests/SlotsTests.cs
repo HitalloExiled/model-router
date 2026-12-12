@@ -1,8 +1,11 @@
-using ModelRouter;
 using Xunit;
+
+namespace ModelRouter.Tests;
 
 public class SlotsTests
 {
+    private static readonly int[] SavedSlotIds = { 2 };
+
     // The old bug: 1x96k and 1x256k share the weights file, so a weights-only key
     // restored one geometry's dump into the other. The key must differ.
     [Fact] public void SameWeightsDifferentGeometryDifferentKey() =>
@@ -65,7 +68,7 @@ public class SlotsTests
     [Fact] public void ToSaveFilters()
     {
         var got = Slots.ToSave(new[] { new SlotSaveInfo(2, false, 5000), new SlotSaveInfo(0, true, 9000), new SlotSaveInfo(1, false, 100) });
-        Assert.Equal(new[] { 2 }, got);
+        Assert.Equal(SavedSlotIds, got);
     }
 
     // A failed save may leave a truncated dump. Discard only when the attempt

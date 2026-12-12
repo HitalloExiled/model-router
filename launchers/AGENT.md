@@ -14,6 +14,18 @@ Guidance for coding agents working in this repository.
   applies to annotated tags and releases (see below).
 - Leave `main` untouched until that permission arrives.
 
+## Analyze before reporting done
+
+- Run `make analyze` (`dotnet roslynator analyze ModelRouter.slnx`) before
+  reporting any work as complete: it must report `0 diagnostics found`.
+- The analyzer rules are a quality gate, not noise. Fix the code; do not
+  suppress a rule. A narrow, justified suppression is acceptable only when the
+  pattern is inherent to the framework, with the reason written next to it.
+- A non-zero exit means diagnostics were found, not that the build failed. Do
+  not call a task done while it is non-zero.
+- `make build` and `make test` (`-c Release`) are separate gates: run them too
+  when the change touches code.
+
 ## Release tags
 
 - Tag system milestones with annotated semver tags: `vMAJOR.MINOR.PATCH`.

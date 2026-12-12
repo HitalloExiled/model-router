@@ -1,6 +1,8 @@
 using ModelRouter.Configuration;
 using Xunit;
 
+namespace ModelRouter.Tests;
+
 public class PathsTests
 {
     private const string Home = "/home/u";

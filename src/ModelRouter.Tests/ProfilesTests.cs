@@ -1,9 +1,13 @@
 using System.Text.RegularExpressions;
-using ModelRouter;
 using Xunit;
 
-public class ProfilesTests
+namespace ModelRouter.Tests;
+
+public partial class ProfilesTests
 {
+    [GeneratedRegex(@"^(?<slots>[0-9]+)x(?<window>[0-9]+)k(?<vision>-vision)?$")]
+    private static partial Regex TierGrammar();
+
     [Fact] public void EveryProfileHasTables()
     {
         foreach (var p in Profiles.ProfilesSet)
@@ -57,7 +61,7 @@ public class ProfilesTests
     // the tier that loads the encoder. Parsing it back must match the catalog.
     [Fact] public void TierGrammarMatchesGeometry()
     {
-        var re = new Regex(@"^(?<slots>[0-9]+)x(?<window>[0-9]+)k(?<vision>-vision)?$");
+        var re = TierGrammar();
         foreach (var spec in Profiles.Specs)
         {
             var m = re.Match(spec.Tier);

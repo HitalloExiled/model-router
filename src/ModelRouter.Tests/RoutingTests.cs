@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
-using ModelRouter;
 using Xunit;
+
+namespace ModelRouter.Tests;
 
 public class RoutingTests
 {

@@ -9,7 +9,7 @@ public static class RequestBodyReader
         var ms = new MemoryStream();
         var buf = new byte[8192];
         int n;
-        while ((n = await request.Body.ReadAsync(buf, 0, buf.Length)) > 0)
+        while ((n = await request.Body.ReadAsync(buf.AsMemory())) > 0)
             ms.Write(buf, 0, n);
         return ms.ToArray();
     }

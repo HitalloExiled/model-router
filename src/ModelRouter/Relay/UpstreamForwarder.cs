@@ -80,7 +80,7 @@ public sealed class UpstreamForwarder
                 ctx.Response.StatusCode = (int)resp.StatusCode;
                 ctx.Response.ContentType = ctype;
                 ctx.Response.Headers["Content-Length"] = errBody.Length.ToString();
-                await ctx.Response.Body.WriteAsync(errBody, 0, errBody.Length, ct);
+                await ctx.Response.Body.WriteAsync(errBody.AsMemory(), ct);
                 return;
             }
         }

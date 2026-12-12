@@ -92,6 +92,12 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
     private static readonly string[] BackendImages =
         { LlamaImage, BonsaiImage, Qwen4Image, StrataImage };
+    // docker commands are constant: keep them as static readonly arrays
+    // instead of allocating a new one at every call (CA1861). RunAsync only
+    // reads them (cmd[0] and cmd.Skip(1)), so sharing is safe.
+    private static readonly string[] DockerPsArgs = { "docker", "ps", "--format", "{{.ID}}" };
+    private static readonly string[] DockerRmForceArgs = { "docker", "rm", "-f" };
+    private static readonly string[] DockerStopArgs = { "docker", "stop" };
 
     // ---- slot persistence ----
     public static readonly string SlotDir = Layout.SlotDir;
@@ -230,8 +236,7 @@ public sealed class BackendManager : IAsyncDisposable
 
     public async Task<List<string>> GetBackendContainersAsync()
     {
-        var (rc, stdout) = await RunAsync(new[]
-        { "docker", "ps", "--format", "{{.ID}}" }, 60);
+        var (rc, stdout) = await RunAsync(DockerPsArgs, 60);
         if (rc != 0) return new();
         var ids = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
@@ -264,7 +269,7 @@ public sealed class BackendManager : IAsyncDisposable
     // the retry does not fight a half-booted engine for VRAM. The Strata
     // launcher labels its containers model-router.engine=strata; the other
     // launchers do not, so for them this is a no-op.
-    private async Task KillBackendContainersAsync(string engine)
+    private static async Task KillBackendContainersAsync(string engine)
     {
         var (rc, stdout) = await RunAsync(new[]
         {
@@ -275,7 +280,7 @@ public sealed class BackendManager : IAsyncDisposable
             .Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
         if (ids.Length == 0) return;
         Log($"removing orphan container(s) {string.Join(" ", ids)} engine={engine}");
-        await RunAsync(new[] { "docker", "rm", "-f" }.Concat(ids).ToArray(), 120);
+        await RunAsync(DockerRmForceArgs.Concat(ids).ToArray(), 120);
     }
 
     public async Task<bool> IsBackendHealthyAsync(string? engine = null)
@@ -328,7 +333,7 @@ public sealed class BackendManager : IAsyncDisposable
         if (ids.Count > 0)
         {
             Log($"stopping backend {string.Join(" ", ids)}");
-            var cmd = new[] { "docker", "stop" }.Concat(ids).ToArray();
+            var cmd = DockerStopArgs.Concat(ids).ToArray();
             await RunAsync(cmd, 120);
         }
         _profile = null;
@@ -482,8 +487,11 @@ public sealed class BackendManager : IAsyncDisposable
             if (proc.HasExited)
             {
                 // Give the relay a moment to capture the last line the image
-                // printed; that line is the fallback reason.
-                await Task.WhenAny(relayTask, Task.Delay(2000));
+                // printed; that line is the fallback reason. The timer is
+                // cancelled right after, so it never outlives the wait.
+                using var graceCts = new CancellationTokenSource();
+                await Task.WhenAny(relayTask, Task.Delay(2000, graceCts.Token));
+                graceCts.Cancel();
                 int rc = proc.ExitCode;
                 string reason = (lastStderr ?? lastStdout ?? "").Trim();
                 if (reason.Length == 0) reason = $"launcher exit {rc}";
@@ -1233,7 +1241,7 @@ public sealed class BackendManager : IAsyncDisposable
     }
 
     // ---- helpers ----
-    private async Task<(int, string)> RunAsync(string[] cmd, int timeoutSeconds)
+    private static async Task<(int, string)> RunAsync(string[] cmd, int timeoutSeconds)
     {
         var psi = new ProcessStartInfo { FileName = cmd[0], UseShellExecute = false,
             RedirectStandardOutput = true, RedirectStandardError = true };
@@ -1271,7 +1279,7 @@ public sealed class BackendManager : IAsyncDisposable
         var buf = new byte[Math.Min(8192, max)];
         int total = 0;
         int n;
-        while (total < max && (n = await stream.ReadAsync(buf, 0, buf.Length)) > 0)
+        while (total < max && (n = await stream.ReadAsync(buf.AsMemory(0, buf.Length))) > 0)
         {
             int toCopy = Math.Min(n, max - total);
             ms.Write(buf, 0, toCopy);

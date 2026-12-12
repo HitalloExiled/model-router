@@ -1,54 +1,62 @@
 #!/usr/bin/env bash
 #
-# scripts/download-models.sh — fetch every model artifact the stacks serve.
+# scripts/download-models.sh — fetch every model artifact the families serve.
 #
-# Artifacts land in each stack's models/ (the exact paths the launchers expect),
-# so this is the single command to run after a fresh clone. Downloads resume
-# with curl -C -, so re-running after an interruption is safe.
+# Artifacts land under MODEL_ROUTER_MODELS_DIR, in the family/variant layout the
+# launchers expect, so this is the single command to run after a fresh clone.
+# Downloads resume with curl -C -, so re-running after an interruption is safe.
 #
 # Usage:
-#   scripts/download-models.sh [gguf|bonsai|qwen4|all]
+#   scripts/download-models.sh [gguf|bonsai|qwen4|gsq|all]
 #
 #   gguf          IQ3_S base + MTP + mmproj            (~24 GB)
 #   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj       (~6.9 GB, ternary)
 #   qwen4         Qwen4 IQ4_XS + IQ3_XXS + mmproj      (~50 GB, Engram shared)
-#   all           gguf + bonsai + qwen4 (default)
+#   gsq           Qwen4 GSQ-RCO IQ3_XXS + ngram Q8_0   (~37 GB, Strata)
+#   all           gguf + bonsai + qwen4 + gsq (default)
 #
-# Disk needed for `all`: ~81 GB.
-# MODEL_ROUTER_GGUF_DIR / MODEL_ROUTER_BONSAI_DIR / MODEL_ROUTER_QWEN4_DIR
-# override a stack individually (the names the serve scripts read); on a machine
-# that keeps them elsewhere they come from the gitignored .env at the repo root.
+# Disk needed for `all`: ~118 GB.
+# `gsq` is the Strata build: its second file is the n-gram table, linked as
+# <quant>-00002-of-00002.gguf; the launcher stages that name as the PLE table.
+# Artifacts live under MODEL_ROUTER_MODELS_DIR, which defaults to
+# <MODEL_ROUTER_DIR>/models (one data root; the family/variant layout below).
 set -euo pipefail
 
 # Machine-local overrides (models/slot paths) live outside the repo.
 # shellcheck source=lib/env.sh
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/env.sh"
 
-root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-parent="$(cd -- "$root/.." && pwd)"
+models_dir="${MODEL_ROUTER_MODELS_DIR:-${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/models}"
+gguf_dir="$models_dir/Qwen3.8-27B/IQ3_S-gsq-rco"
+bonsai_dir="$models_dir/Bonsai-2.5-27B/PTQ1_0-mtp"
+qwen4_dir="$models_dir/Qwen4-35B-A3B"
 
-stack() {
-  local d
-  for d in "$root/stacks/$1" "$root/$1" "$parent/$1" "$parent/model-router/$1"; do
-    if [[ -d "$d" ]] && [[ -n "$(ls -A "$d" 2>/dev/null)" ]]; then printf '%s' "$d"; return; fi
-  done
-  printf '%s' "$parent/$1"
+usable_sha() {  # usable_sha <path> -> hex digest, or empty
+  sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1
 }
 
-gguf_dir="${MODEL_ROUTER_GGUF_DIR:-$(stack gguf-stack)/models}"
-bonsai_dir="${MODEL_ROUTER_BONSAI_DIR:-$(stack bonsai-stack)/models}"
-qwen4_dir="${MODEL_ROUTER_QWEN4_DIR:-$(stack qwen4-stack)/models}"
-
-fetch() {  # fetch <url> <dest> <label> [bytes]
-  local url="$1" dest="$2" label="$3" size="${4:-}"
+fetch() {  # fetch <url> <dest> <label> [bytes] [sha256]
+  local url="$1" dest="$2" label="$3" size="${4:-}" sha="${5:-}"
   mkdir -p -- "$(dirname -- "$dest")"
   printf '==> %s\n' "$label"
   if [[ -n "$size" && -f "$dest" ]]; then
     local have
     have="$(stat -c%s -- "$dest" 2>/dev/null || printf 0)"
     if [[ "$have" == "$size" ]]; then
-      printf '    ok (complete): %s\n' "$dest"
-      return 0
+      # A same-size in-place update (the Qwen4 MTP weights of 2026-12-07 did
+      # exactly that) keeps the size, so the hash is the only freshness check.
+      local cur=""
+      [[ -n "$sha" ]] && cur="$(usable_sha "$dest")"
+      if [[ -z "$sha" ]]; then
+        printf '    ok (complete): %s\n' "$dest"
+        return 0
+      fi
+      if [[ "$cur" == "$sha" ]]; then
+        printf '    ok (complete + sha256): %s\n' "$dest"
+        return 0
+      fi
+      printf '    sha256 mismatch: re-downloading %s\n' "$dest"
+      rm -f -- "$dest"
     fi
   fi
   if ! curl -L -C - --fail --output "$dest" "$url"; then
@@ -60,6 +68,14 @@ fetch() {  # fetch <url> <dest> <label> [bytes]
     got="$(stat -c%s -- "$dest" 2>/dev/null || printf 0)"
     if [[ "$got" != "$size" ]]; then
       printf 'Size mismatch: %s (got %s, want %s)\n' "$dest" "$got" "$size" >&2
+      exit 1
+    fi
+  fi
+  if [[ -n "$sha" ]]; then
+    local got_sha
+    got_sha="$(usable_sha "$dest")"
+    if [[ "$got_sha" != "$sha" ]]; then
+      printf 'SHA-256 mismatch: %s (got %s, want %s)\n' "$dest" "$got_sha" "$sha" >&2
       exit 1
     fi
   fi
@@ -114,7 +130,8 @@ get_qwen4() {
     "Qwen4 35B-A3B UD-IQ3_XXS body, part 1/2 (~17.2 GB)" 17214963808
   fetch "$repo/mmproj-F16.gguf" \
     "$iq4/Qwen4-35B-A3B-mmproj-F16.gguf" \
-    "Qwen4 35B-A3B mmproj F16 (~0.86 GB, shared)" 899283200
+    "Qwen4 35B-A3B mmproj F16 (~0.86 GB, shared)" 899283200 \
+    3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6
 
   # Hardlinks: the same bytes in both quant dirs without a second copy.
   ln -f -- "$iq4/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" \
@@ -124,14 +141,57 @@ get_qwen4() {
   printf '    ok: Engram + mmproj hardlinked into %s\n' "$iq3"
 }
 
+get_gsq() {
+  # Strata's GSQ-RCO build (ISTA-DASLab). The repo ships only
+  # "-00001-of-00002.gguf"; the model card's second file is the n-gram table,
+  # which the launcher stages under the -00002-of-00002 name and the Strata
+  # engine loads as its PLE table. Link it here, relative, as the card does.
+  #
+  # Q8_0 and not BF16: the engine locks the PLE table in RAM (21.76 GB for
+  # Q8_0, 40.96 GB for BF16). On this 62 GiB host the BF16 table does not fit
+  # under the container's memory ceiling, so Q8_0 is the one to fetch.
+  #
+  # The vision projector is the shared unsloth F16 file the qwen4 target
+  # downloads; reuse it so all qwen4 variants keep one inode.
+  local repo="https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/main"
+  local unsloth="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main"
+  local gsq="$qwen4_dir/GSQ-RCO-IQ3_XXS"
+  local mmproj="Qwen4-35B-A3B-mmproj-F16.gguf"
+  mkdir -p -- "$gsq/ngram"
+
+  fetch "$repo/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf" \
+    "$gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf" \
+    "Qwen4 35B-A3B GSQ-RCO IQ3_XXS body, part 1/2 (~15.5 GB)" \
+    15537914144 6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033
+  fetch "$repo/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" \
+    "$gsq/ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" \
+    "Qwen4 GSQ-RCO n-gram table Q8_0 (~21.8 GB, part 2/2 = PLE)" \
+    21760487616 537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e
+
+  if [[ ! -f "$gsq/$mmproj" ]]; then
+    if [[ -f "$qwen4_dir/UD-IQ4_XS/$mmproj" ]]; then
+      ln -f -- "$qwen4_dir/UD-IQ4_XS/$mmproj" "$gsq/$mmproj"
+    else
+      fetch "$unsloth/mmproj-F16.gguf" "$gsq/$mmproj" \
+        "Qwen4 35B-A3B mmproj F16 (~0.86 GB, shared)" 899283200 \
+        3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6
+    fi
+  fi
+
+  ln -sfn -- "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf" \
+    "$gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+  printf '    ok: n-gram table linked as part 2/2\n'
+}
+
 what="${1:-all}"
 case "$what" in
   gguf)          get_gguf ;;
   bonsai)        get_bonsai ;;
   qwen4)         get_qwen4 ;;
-  all)           get_gguf; get_bonsai; get_qwen4 ;;
-  -h|--help)     sed -n '2,20p' "$0"; exit 0 ;;
-  *) printf 'Unknown target: %s (want gguf|bonsai|qwen4|all)\n' "$what" >&2
+  gsq)           get_gsq ;;
+  all)           get_gguf; get_bonsai; get_qwen4; get_gsq ;;
+  -h|--help)     sed -n '2,22p' "$0"; exit 0 ;;
+  *) printf 'Unknown target: %s (want gguf|bonsai|qwen4|gsq|all)\n' "$what" >&2
      exit 1 ;;
 esac
 

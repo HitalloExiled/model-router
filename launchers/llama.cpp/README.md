@@ -29,7 +29,7 @@ stopped at `b12429`, so the mutable `server-cuda` tag is the only channel and
 the digest is what actually freezes the build.
 
 Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-`MODEL_ROUTER_LLAMA_IMAGE` (and `b12110`/v0.9.0 before that).
+`MODEL_ROUTER_QWEN38_IMAGE` (and `b12110`/v0.9.0 before that).
 
 A/B 2026-11-20, same model/prompt, 3 runs per profile for 1x200k:
 prefill 2461.8 → 2431.6 t/s (-1.2%), decode 89.1 → 88.5 (-0.7%), MTP 112/71 and
@@ -290,7 +290,7 @@ The CUDA image is pinned **by digest** in `BackendManager` and
 
     ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085
 
-`b12973` (revision `59b7165`). The gguf family stays on b12464: the bump
+`b12973` (revision `59b7165`). The qwen3.8 family stays on b12464: the bump
 measured no gain on Qwen3.8. Override with `MODEL_ROUTER_QWEN4_IMAGE`.
 
 ## Artifacts

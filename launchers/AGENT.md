@@ -38,7 +38,7 @@ Guidance for coding agents working in this repository.
 
 ## llama.cpp image pin
 
-- `launchers/llama.cpp/serve.sh` and the router's `LLAMA_IMAGE` pin
+- `launchers/llama.cpp/serve.sh` and the router's `Qwen38Image` pin
   `ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089`
   (`b12464`, revision `d3c3e24`, 2026-11-17). Both must name the same digest.
 - Per-build `server-cuda-bNNNNN` tags stopped at `b12429`, so the mutable
@@ -50,4 +50,4 @@ Guidance for coding agents working in this repository.
   reasoning/tool calls/prefix cache, then update both files with the new
   digest.
 - Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-  `MODEL_ROUTER_LLAMA_IMAGE` (and `b12110`/v0.9.0 before that).
+  `MODEL_ROUTER_QWEN38_IMAGE` (and `b12110`/v0.9.0 before that).

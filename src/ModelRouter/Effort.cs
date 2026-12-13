@@ -19,7 +19,7 @@ public static class Effort
     // client-provided budget is forwarded as-is.
 
     // One concise example beats an abstract instruction. Prepended to the
-    // client system (gguf low/medium). Bonsai keeps no style.
+    // client system (qwen3.8 low/medium). Bonsai keeps no style.
     public const string FEWSHOT_STYLE =
         "Example of the desired style:\n" +
         "Question: What is 17*24?\n" +

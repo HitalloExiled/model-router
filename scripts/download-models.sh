@@ -7,13 +7,13 @@
 # Downloads resume with curl -C -, so re-running after an interruption is safe.
 #
 # Usage:
-#   scripts/download-models.sh [gguf|bonsai|qwen4|gsq|all]
+#   scripts/download-models.sh [qwen38|bonsai|qwen4|gsq|all]
 #
-#   gguf          IQ3_S base + MTP + mmproj            (~24 GB)
+#   qwen38        IQ3_S base + MTP + mmproj            (~24 GB)
 #   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj       (~6.9 GB, ternary)
 #   qwen4         Qwen4 IQ4_XS + IQ3_XXS + mmproj      (~50 GB, Engram shared)
 #   gsq           Qwen4 GSQ-RCO IQ3_XXS + ngram Q8_0   (~37 GB, Strata)
-#   all           gguf + bonsai + qwen4 + gsq (default)
+#   all           qwen38 + bonsai + qwen4 + gsq (default)
 #
 # Disk needed for `all`: ~118 GB.
 # `gsq` is the Strata build: its second file is the n-gram table, linked as
@@ -27,7 +27,7 @@ set -euo pipefail
 . "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib/env.sh"
 
 models_dir="${MODEL_ROUTER_MODELS_DIR:-${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/models}"
-gguf_dir="$models_dir/Qwen3.8-27B/IQ3_S-gsq-rco"
+qwen38_dir="$models_dir/Qwen3.8-27B/IQ3_S-gsq-rco"
 bonsai_dir="$models_dir/Bonsai-2.5-27B/PTQ1_0-mtp"
 qwen4_dir="$models_dir/Qwen4-35B-A3B"
 
@@ -82,16 +82,16 @@ fetch() {  # fetch <url> <dest> <label> [bytes] [sha256]
   printf '    ok: %s\n' "$dest"
 }
 
-get_gguf() {
+get_qwen38() {
   local repo="https://huggingface.co/ISTA-DASLab/Qwen3.8-27B-GSQ-RCO-GGUF/resolve/main"
   fetch "$repo/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf" \
-    "$gguf_dir/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf" \
+    "$qwen38_dir/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf" \
     "Qwen3.8-27B IQ3_S base (~11 GB)"
   fetch "$repo/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf" \
-    "$gguf_dir/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf" \
+    "$qwen38_dir/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf" \
     "Qwen3.8-27B IQ3_S MTP draft (~12 GB)"
   fetch "$repo/mmproj-Qwen3.8-27B-BF16.gguf" \
-    "$gguf_dir/mmproj-Qwen3.8-27B-BF16.gguf" \
+    "$qwen38_dir/mmproj-Qwen3.8-27B-BF16.gguf" \
     "Qwen3.8-27B mmproj BF16 (~0.9 GB)"
 }
 
@@ -185,15 +185,15 @@ get_gsq() {
 
 what="${1:-all}"
 case "$what" in
-  gguf)          get_gguf ;;
+  qwen38)        get_qwen38 ;;
   bonsai)        get_bonsai ;;
   qwen4)         get_qwen4 ;;
   gsq)           get_gsq ;;
-  all)           get_gguf; get_bonsai; get_qwen4; get_gsq ;;
+  all)           get_qwen38; get_bonsai; get_qwen4; get_gsq ;;
   -h|--help)     sed -n '2,22p' "$0"; exit 0 ;;
-  *) printf 'Unknown target: %s (want gguf|bonsai|qwen4|gsq|all)\n' "$what" >&2
+  *) printf 'Unknown target: %s (want qwen38|bonsai|qwen4|gsq|all)\n' "$what" >&2
      exit 1 ;;
 esac
 
 printf '\nArtifacts:\n'
-du -sh -- "$gguf_dir" "$bonsai_dir" "$qwen4_dir" 2>/dev/null || true
+du -sh -- "$qwen38_dir" "$bonsai_dir" "$qwen4_dir" 2>/dev/null || true

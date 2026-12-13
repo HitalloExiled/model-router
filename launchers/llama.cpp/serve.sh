@@ -39,11 +39,11 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 # Pinned builds. The floating :server-cuda tag moves on every upstream build;
 # bump these refs deliberately and only when the A/B shows a real gain.
-# qwen3.8/gguf: b12464 (revision d3c3e24, 2026-11-17). b12679 was evaluated on
+# qwen3.8: b12464 (revision d3c3e24, 2026-11-17). b12679 was evaluated on
 # 2026-11-24 and rolled back (no throughput gain, prefill -5.6%). Rollback:
 # server-cuda-b12375. qwen4 keeps its own build (b12973, revision 59b7165) so
 # bumping one family never drags the other.
-llama_image="${MODEL_ROUTER_LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089}"
+qwen38_image="${MODEL_ROUTER_QWEN38_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089}"
 qwen4_image="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 
 usage() {
@@ -74,7 +74,7 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>] [--port N]
   -- <args...>   extra args appended to llama-server
 
 Env:
-  MODEL_ROUTER_LLAMA_IMAGE  qwen3.8 image (default: b12464 digest)
+  MODEL_ROUTER_QWEN38_IMAGE  qwen3.8 image (default: b12464 digest)
   MODEL_ROUTER_QWEN4_IMAGE  qwen4 image (default: b12973 digest)
   MODEL_ROUTER_MODELS_DIR   base model dir (default: \$MODEL_ROUTER_DIR/models;
                     appends <FamilyDir>/<variant>)
@@ -183,10 +183,10 @@ fi
 # ---- per-family geometry ----
 case "$family" in
   qwen3.8)
-    docker_image="$llama_image"
+    docker_image="$qwen38_image"
     mmproj_name="mmproj-Qwen3.8-27B-BF16.gguf"
     ncmoe=0; moe_cache_mib=0; expert_mib=0
-    [[ -n "$port" ]] || port="${MODEL_ROUTER_LLAMA_PORT:-18090}"
+    [[ -n "$port" ]] || port="${MODEL_ROUTER_QWEN38_PORT:-18090}"
     case "$tier" in
       1x64k)
         file_name="Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"; ctx=65536; kv_type="q4_0"

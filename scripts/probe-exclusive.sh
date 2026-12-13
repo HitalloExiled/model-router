@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # probe-exclusive.sh: "one model up, the other goes down".
 #
-# Requests a GGUF model and then a Bonsai model through the router and asserts
+# Requests a qwen3.8 model and then a Bonsai model through the router and asserts
 # that exactly ONE backend container is alive after each switch. A stale
 # resident backend is what makes the next boot fail on VRAM.
 #

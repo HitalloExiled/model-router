@@ -18,10 +18,10 @@ public partial class ProfilesTests
         }
     }
 
-    [Fact] public void EveryGgufProfileHasFile()
+    [Fact] public void EveryQwen38ProfileHasFile()
     {
-        foreach (var p in Profiles.GgufAll)
-            Assert.True(Profiles.GgufFiles.ContainsKey(p), $"no file for {p}");
+        foreach (var p in Profiles.Qwen38All)
+            Assert.True(Profiles.Qwen38Files.ContainsKey(p), $"no file for {p}");
     }
 
     [Fact] public void EveryBonsaiProfileHasFile()
@@ -74,7 +74,7 @@ public partial class ProfilesTests
 
     [Fact] public void FamiliesUseAliases()
     {
-        Assert.Equal(8, Profiles.GgufAll.Count);
+        Assert.Equal(8, Profiles.Qwen38All.Count);
         Assert.Equal(12, Profiles.BonsaiAll.Count);
         Assert.Equal(11, Profiles.Qwen4All.Count);
         Assert.Equal("qwen3.8", Profiles.Family("qwen3.8:IQ3_S-gsq-rco:1x96k"));

@@ -66,7 +66,7 @@ if command -v docker >/dev/null 2>&1 && ! docker info >/dev/null 2>&1; then
   printf 'warning: docker is not reachable; the router will start but cannot boot a backend\n' >&2
 fi
 
-export MODEL_ROUTER_LLAMA_SERVE_SH="${MODEL_ROUTER_LLAMA_SERVE_SH:-$launchers_dir/llama.cpp/serve.sh}"
+export MODEL_ROUTER_QWEN38_SERVE_SH="${MODEL_ROUTER_QWEN38_SERVE_SH:-$launchers_dir/llama.cpp/serve.sh}"
 export MODEL_ROUTER_BONSAI_SERVE_SH="${MODEL_ROUTER_BONSAI_SERVE_SH:-$launchers_dir/prism/serve.sh}"
 export MODEL_ROUTER_QWEN4_SERVE_SH="${MODEL_ROUTER_QWEN4_SERVE_SH:-$launchers_dir/llama.cpp/serve.sh}"
 export MODEL_ROUTER_STRATA_SERVE_SH="${MODEL_ROUTER_STRATA_SERVE_SH:-$launchers_dir/strata/serve.sh}"

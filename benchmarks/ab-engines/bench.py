@@ -124,7 +124,7 @@ class Router:
             "MODEL_ROUTER_IDLE_SEC": "21600",
             "MODEL_ROUTER_INFERENCE_ENGINE": self.engine,
             "MODEL_ROUTER_SLOT_PERSIST": "1" if self.slot_persist else "0",
-            "MODEL_ROUTER_LLAMA_SERVE_SH": str(INSTALL / "launchers/llama.cpp/serve.sh"),
+            "MODEL_ROUTER_QWEN38_SERVE_SH": str(INSTALL / "launchers/llama.cpp/serve.sh"),
             "MODEL_ROUTER_BONSAI_SERVE_SH": str(INSTALL / "launchers/prism/serve.sh"),
             "MODEL_ROUTER_QWEN4_SERVE_SH": str(INSTALL / "launchers/llama.cpp/serve.sh"),
             "MODEL_ROUTER_STRATA_SERVE_SH": str(INSTALL / "launchers/strata/serve.sh"),

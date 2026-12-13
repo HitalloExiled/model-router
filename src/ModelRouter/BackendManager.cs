@@ -43,8 +43,8 @@ public sealed class BackendManager : IAsyncDisposable
     private static string LauncherPath(string engine, string name)
         => Path.Combine(Layout.InstallDir, "launchers", engine, name);
 
-    public static readonly string GgufServe = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_LLAMA_SERVE_SH")
+    public static readonly string Qwen38Serve = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_QWEN38_SERVE_SH")
         ?? LauncherPath("llama.cpp", "serve.sh");
     public static readonly string BonsaiServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_SERVE_SH")
@@ -61,11 +61,11 @@ public sealed class BackendManager : IAsyncDisposable
     // b12679 was evaluated on 2026-11-24 and rolled back: no throughput gain
     // (prefill -5.6%) and its recurrent-state fixes #31913/#32434/#32137 were
     // latent, never observed in our traffic.
-    public static readonly string LlamaImage = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_LLAMA_IMAGE") ?? Profiles.DefaultLlamaImage;
+    public static readonly string Qwen38Image = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_QWEN38_IMAGE") ?? Profiles.DefaultQwen38Image;
     public static readonly string BonsaiImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_IMAGE") ?? Profiles.DefaultBonsaiImage;
-    // Qwen4 is the only family on b12973; the gguf pin stays b12464 (the bump
+    // Qwen4 is the only family on b12973; the qwen3.8 pin stays b12464 (the bump
     // measured no gain there). The launcher reads the same env with the same
     // default, so the container image matches this list exactly.
     public static readonly string Qwen4Image = Environment.GetEnvironmentVariable(
@@ -91,7 +91,7 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string LogDir = Layout.LogDir;
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
     private static readonly string[] BackendImages =
-        { LlamaImage, BonsaiImage, Qwen4Image, StrataImage };
+        { Qwen38Image, BonsaiImage, Qwen4Image, StrataImage };
     // docker commands are constant: keep them as static readonly arrays
     // instead of allocating a new one at every call (CA1861). RunAsync only
     // reads them (cmd[0] and cmd.Skip(1)), so sharing is safe.
@@ -384,7 +384,7 @@ public sealed class BackendManager : IAsyncDisposable
             {
                 ModelCatalog.Bonsai => BonsaiServe,
                 ModelCatalog.Qwen4 => Qwen4Serve,
-                ModelCatalog.Qwen38 => GgufServe,
+                ModelCatalog.Qwen38 => Qwen38Serve,
                 _ => null,
             };
         if (serve is null || !File.Exists(serve)) return null;
@@ -1224,7 +1224,7 @@ public sealed class BackendManager : IAsyncDisposable
     {
         if (image == StrataImage) return Engines.Strata;
         if (image == BonsaiImage) return Engines.Prism;
-        if (image == LlamaImage || image == Qwen4Image) return Engines.LlamaCpp;
+        if (image == Qwen38Image || image == Qwen4Image) return Engines.LlamaCpp;
         return null;
     }
 

@@ -84,7 +84,7 @@ Environment=MODEL_ROUTER_BACKEND_PORT=${BACKEND_PORT}
 Environment=MODEL_ROUTER_IDLE_SEC=${IDLE_SEC}
 Environment="MODEL_ROUTER_DIR=${DATA_ROOT}"
 Environment="MODEL_ROUTER_INSTALL_DIR=${MAIN_DIR}"
-Environment="MODEL_ROUTER_LLAMA_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
+Environment="MODEL_ROUTER_QWEN38_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
 Environment="MODEL_ROUTER_BONSAI_SERVE_SH=${MAIN_DIR}/launchers/prism/serve.sh"
 Environment="MODEL_ROUTER_QWEN4_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
 Environment="MODEL_ROUTER_STRATA_SERVE_SH=${MAIN_DIR}/launchers/strata/serve.sh"

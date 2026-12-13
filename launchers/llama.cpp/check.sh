@@ -53,19 +53,19 @@ done
 
 # ---- image pins (parsed from the script; a tag lookup would not prove the
 # exact build is present locally). ----
-img38="$(sed -n 's/^llama_image="${MODEL_ROUTER_LLAMA_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
+img38="$(sed -n 's/^qwen38_image="${MODEL_ROUTER_QWEN38_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
 img4="$(sed -n 's/^qwen4_image="${MODEL_ROUTER_QWEN4_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
 img38="${img38:-ghcr.io/ggml-org/llama.cpp:server-cuda}"
 img4="${img4:-ghcr.io/ggml-org/llama.cpp}"
 
 # ---- qwen3.8 file math (needs the pinned image for the inspect gate) ----
 if command -v docker >/dev/null 2>&1 && docker image inspect "$img38" >/dev/null 2>&1; then
-  mkdir -p -- "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco"
-  truncate -s 1G "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
-  truncate -s 12G "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
-  truncate -s 100M "$tmp/gguf/Qwen3.8-27B/IQ3_S-gsq-rco/mmproj-Qwen3.8-27B-BF16.gguf"
+  mkdir -p -- "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco"
+  truncate -s 1G "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
+  truncate -s 12G "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
+  truncate -s 100M "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco/mmproj-Qwen3.8-27B-BF16.gguf"
   run38() {
-    MODEL_ROUTER_MODELS_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
       "$root/serve.sh" "$@"
   }
   run38 --profile qwen3.8:IQ3_S-gsq-rco:1x96k --dry-run | grep -q -- '--alias qwen3.8:IQ3_S-gsq-rco:1x96k'
@@ -85,17 +85,17 @@ fi
 
 # ---- qwen4 file math (needs the pinned image for the inspect gate) ----
 if command -v docker >/dev/null 2>&1 && docker image inspect "$img4" >/dev/null 2>&1; then
-  mkdir -p "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS" "$tmp/gguf/Qwen4-35B-A3B/UD-IQ3_XXS" "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS"
-  truncate -s 20516282464 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-  truncate -s 11520258240 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
-  truncate -s 899283200 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-mmproj-F16.gguf"
-  truncate -s 17214963808 "$tmp/gguf/Qwen4-35B-A3B/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
-  truncate -s 15537914144 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
-  truncate -s 21760487616 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
-  truncate -s 899283200 "$tmp/gguf/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-mmproj-F16.gguf"
+  mkdir -p "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS" "$tmp/models/Qwen4-35B-A3B/UD-IQ3_XXS" "$tmp/models/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS"
+  truncate -s 20516282464 "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+  truncate -s 11520258240 "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
+  truncate -s 899283200 "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-mmproj-F16.gguf"
+  truncate -s 17214963808 "$tmp/models/Qwen4-35B-A3B/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+  truncate -s 15537914144 "$tmp/models/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+  truncate -s 21760487616 "$tmp/models/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+  truncate -s 899283200 "$tmp/models/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS/Qwen4-35B-A3B-mmproj-F16.gguf"
 
   run4() {
-    MODEL_ROUTER_MODELS_DIR="$tmp/gguf" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
       "$root/serve.sh" "$@"
   }
 

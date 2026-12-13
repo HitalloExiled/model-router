@@ -15,7 +15,7 @@ public static class Profiles
     private static string[] IdsWhere(Func<ModelSpec, bool> pred) =>
         ModelCatalog.All.Where(pred).Select(s => s.Id).ToArray();
 
-    public static readonly IReadOnlyCollection<string> GgufAll =
+    public static readonly IReadOnlyCollection<string> Qwen38All =
         IdsWhere(s => s.Family == ModelCatalog.Qwen38);
     public static readonly IReadOnlyCollection<string> BonsaiAll =
         IdsWhere(s => s.Family == ModelCatalog.Bonsai);
@@ -23,7 +23,7 @@ public static class Profiles
         IdsWhere(s => s.Family == ModelCatalog.Qwen4);
 
     // Weights file per id, mirroring the launcher's per-tier file.
-    public static readonly IReadOnlyDictionary<string, string> GgufFiles =
+    public static readonly IReadOnlyDictionary<string, string> Qwen38Files =
         ModelCatalog.All.Where(s => s.Family == ModelCatalog.Qwen38)
             .ToDictionary(s => s.Id, s => s.WeightsFile, StringComparer.Ordinal);
     public static readonly IReadOnlyDictionary<string, string> BonsaiFiles =
@@ -56,12 +56,12 @@ public static class Profiles
 
     // Default image refs, kept here so the fallback slot key can include the
     // build without duplicating the pin in BackendManager.
-    public const string DefaultLlamaImage =
+    public const string DefaultQwen38Image =
         "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089";
     public const string DefaultBonsaiImage = "bonsai-llama-4090:sm89";
-    // Qwen4 runs on a newer stock build than the gguf family: b12973 (revision
+    // Qwen4 runs on a newer stock build than qwen3.8: b12973 (revision
     // 59b7165). The bump was evaluated on Qwen3.8 and showed no gain, so the
-    // gguf pin stays at b12464 and only this family uses b12973.
+    // qwen3.8 pin stays at b12464 and only this family uses b12973.
     public const string DefaultQwen4Image =
         "ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085";
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by
@@ -112,7 +112,7 @@ public static class Profiles
             ? EnvOr("MODEL_ROUTER_BONSAI_IMAGE", DefaultBonsaiImage)
             : family == ModelCatalog.Qwen4
                 ? EnvOr("MODEL_ROUTER_QWEN4_IMAGE", DefaultQwen4Image)
-                : EnvOr("MODEL_ROUTER_LLAMA_IMAGE", DefaultLlamaImage);
+                : EnvOr("MODEL_ROUTER_QWEN38_IMAGE", DefaultQwen38Image);
         string weights = ById.TryGetValue(profile, out var spec0) ? spec0.WeightsFile : profile;
         var off = Offload(profile);
         string src = string.Join('|',

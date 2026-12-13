@@ -116,16 +116,16 @@ log "docker daemon ok; GPU visible"
 # ---------------------------------------------------------------------------
 log "Ensuring docker images..."
 
-LLAMA_IMAGE="${MODEL_ROUTER_LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda-b11854}"
+QWEN38_IMAGE="${MODEL_ROUTER_QWEN38_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089}"
 QWEN4_IMAGE="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 
-if ! docker image inspect "${LLAMA_IMAGE}" >/dev/null 2>&1; then
-  log "Pulling ${LLAMA_IMAGE} (first time, ~7GB)..."
-  docker pull "${LLAMA_IMAGE}"
+if ! docker image inspect "${QWEN38_IMAGE}" >/dev/null 2>&1; then
+  log "Pulling ${QWEN38_IMAGE} (first time, ~7GB)..."
+  docker pull "${QWEN38_IMAGE}"
 fi
 
 # Qwen4's own build (b12973). It is pinned by digest because the mutable
-# server-cuda tag has moved past it; the gguf family stays on its own pin.
+# server-cuda tag has moved past it; the qwen3.8 pin stays on its own build.
 if ! docker image inspect "${QWEN4_IMAGE}" >/dev/null 2>&1; then
   log "Pulling ${QWEN4_IMAGE} (qwen4, ~7GB)..."
   docker pull "${QWEN4_IMAGE}"
@@ -165,12 +165,12 @@ log "Checking model artifacts..."
 
 DATA_ROOT="${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}"
 MODELS_DIR="${MODEL_ROUTER_MODELS_DIR:-${DATA_ROOT}/models}"
-GGUF_DIR="${MODELS_DIR}/Qwen3.8-27B/IQ3_S-gsq-rco"
+QWEN38_DIR="${MODELS_DIR}/Qwen3.8-27B/IQ3_S-gsq-rco"
 BONSAI_DIR="${MODELS_DIR}/Bonsai-2.5-27B/PTQ1_0-mtp"
 QWEN4_DIR="${MODELS_DIR}/Qwen4-35B-A3B"
-GGUF_BASE="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
-GGUF_MTP="${GGUF_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
-GGUF_MM="${GGUF_DIR}/mmproj-Qwen3.8-27B-BF16.gguf"
+QWEN38_BASE="${QWEN38_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
+QWEN38_MTP="${QWEN38_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
+QWEN38_MM="${QWEN38_DIR}/mmproj-Qwen3.8-27B-BF16.gguf"
 BONSAI_BASE="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
 BONSAI_MM="${BONSAI_DIR}/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
 QWEN4_IQ4_DIR="${QWEN4_DIR}/UD-IQ4_XS"
@@ -183,9 +183,9 @@ missing() {
   printf 'warning: %s not found: %s\n' "$1" "$2" >&2
   MISSING=1
 }
-[[ -f "${GGUF_BASE}" ]] || missing "GGUF base model" "${GGUF_BASE}"
-[[ -f "${GGUF_MTP}" ]] || missing "GGUF MTP draft" "${GGUF_MTP}"
-[[ -f "${GGUF_MM}" ]] || missing "GGUF vision projector" "${GGUF_MM}"
+[[ -f "${QWEN38_BASE}" ]] || missing "qwen3.8 base model" "${QWEN38_BASE}"
+[[ -f "${QWEN38_MTP}" ]] || missing "qwen3.8 MTP draft" "${QWEN38_MTP}"
+[[ -f "${QWEN38_MM}" ]] || missing "qwen3.8 vision projector" "${QWEN38_MM}"
 [[ -f "${BONSAI_BASE}" ]] || missing "Bonsai ternary weights" "${BONSAI_BASE}"
 [[ -f "${BONSAI_MM}" ]] || missing "Bonsai vision projector" "${BONSAI_MM}"
 [[ -f "${QWEN4_IQ4}" ]] || missing "Qwen4 IQ4_XS body" "${QWEN4_IQ4}"
@@ -196,7 +196,7 @@ if [[ "${MISSING}" -eq 1 ]]; then
   printf '\n' >&2
   printf 'Download the missing artifacts (~81 GB for the three families):\n' >&2
   printf '  %s/scripts/download-models.sh all\n' "${ROOT_DIR}" >&2
-  printf '  # or one stack: gguf | bonsai | qwen4\n' >&2
+  printf '  # or one stack: qwen38 | bonsai | qwen4\n' >&2
 fi
 
 # ---------------------------------------------------------------------------

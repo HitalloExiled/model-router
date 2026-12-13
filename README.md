@@ -178,9 +178,9 @@ llama.cpp. Effort maps to Strata's none/low/medium/high (`xhigh`→`high`,
 the engine active, `/v1/models` serves the router catalog (Strata itself lists
 only its internal id) and `/health` reports `engine` and `engine_fallback`.
 
-Bonsai uses the local `bonsai-llama-4090:sm89` image built from the PrismML
+Bonsai uses the local `prism:sm89` image built from the PrismML
 fork; rebuild it with `docker build -f launchers/prism/Dockerfile -t
-bonsai-llama-4090:sm89 .` from the repo root after a `docker system prune`.
+prism:sm89 .` from the repo root after a `docker system prune`.
 qwen3.8 and qwen4 use the same upstream llama.cpp image (`b12973`).
 Validated 2026-12-09: with the image present, a Bonsai request under
 `engine=strata` logs the Strata exit‑4 fallback and answers 200 through

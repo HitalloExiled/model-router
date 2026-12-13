@@ -65,8 +65,8 @@ public sealed class BackendManager : IAsyncDisposable
     // Rollback: server-cuda-b12375.
     public static readonly string LlamaCppImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_LLAMACPP_IMAGE") ?? Profiles.DefaultLlamaCppImage;
-    public static readonly string BonsaiImage = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_BONSAI_IMAGE") ?? Profiles.DefaultBonsaiImage;
+    public static readonly string PrismImage = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_PRISM_IMAGE") ?? Profiles.DefaultPrismImage;
     // The launcher reads the same env with the same default, so the container
     // image matches this list exactly.
     public static readonly string StrataImage = Environment.GetEnvironmentVariable(
@@ -90,7 +90,7 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string LogDir = Layout.LogDir;
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
     private static readonly string[] BackendImages =
-        { LlamaCppImage, BonsaiImage, StrataImage };
+        { LlamaCppImage, PrismImage, StrataImage };
     // docker commands are constant: keep them as static readonly arrays
     // instead of allocating a new one at every call (CA1861). RunAsync only
     // reads them (cmd[0] and cmd.Skip(1)), so sharing is safe.
@@ -1222,7 +1222,7 @@ public sealed class BackendManager : IAsyncDisposable
     private static string? EngineOfImage(string image)
     {
         if (image == StrataImage) return Engines.Strata;
-        if (image == BonsaiImage) return Engines.Prism;
+        if (image == PrismImage) return Engines.Prism;
         if (image == LlamaCppImage) return Engines.LlamaCpp;
         return null;
     }

@@ -32,7 +32,7 @@ MANAGED_DLL="${ROOT_DIR}/src/ModelRouter/bin/Release/net11.0/model-router.dll"
 PORT="${MODEL_ROUTER_PORT:-18090}"
 BACKEND_PORT="${MODEL_ROUTER_BACKEND_PORT:-8080}"
 IDLE_SEC="${MODEL_ROUTER_IDLE_SEC:-21600}"
-BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
+PRISM_IMAGE="${MODEL_ROUTER_PRISM_IMAGE:-prism:sm89}"
 LLAMACPP_IMAGE="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 PRINT=0
 NO_START=0
@@ -88,7 +88,7 @@ Environment="MODEL_ROUTER_QWEN38_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.
 Environment="MODEL_ROUTER_BONSAI_SERVE_SH=${MAIN_DIR}/launchers/prism/serve.sh"
 Environment="MODEL_ROUTER_QWEN4_SERVE_SH=${MAIN_DIR}/launchers/llama.cpp/serve.sh"
 Environment="MODEL_ROUTER_STRATA_SERVE_SH=${MAIN_DIR}/launchers/strata/serve.sh"
-Environment=MODEL_ROUTER_BONSAI_IMAGE=${BONSAI_IMAGE}
+Environment=MODEL_ROUTER_PRISM_IMAGE=${PRISM_IMAGE}
 Environment=MODEL_ROUTER_LLAMACPP_IMAGE=${LLAMACPP_IMAGE}
 Environment=DOTNET_ROOT=/usr/lib64/dotnet
 Restart=on-failure

@@ -56,7 +56,7 @@ gguf_dir_default=""
 # prism-b12232 tag; first tag with the MTP (draft-mtp) preset was b12128). Never
 # point this at a stock ghcr.io/ggml-org image: it loads the legacy Q2_0
 # silently and returns garbage.
-docker_image="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
+docker_image="${MODEL_ROUTER_PRISM_IMAGE:-prism:sm89}"
 base_file="Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf"
 mmproj_file_name="Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
 mmproj_file=""
@@ -100,8 +100,8 @@ usage: $(basename -- "$0") [--profile bonsai-2.5:PTQ1_0-mtp:1x256k|2x256k|2x200k
   -- <args...>    extra args appended to llama-server
 
 Env:
-  MODEL_ROUTER_BONSAI_IMAGE   image tag (default: bonsai-llama-4090:sm89)
-  MODEL_ROUTER_MODELS_DIR   base model dir (default:
+  MODEL_ROUTER_PRISM_IMAGE    image tag (default: prism:sm89)
+  MODEL_ROUTER_MODELS_DIR     base model dir (default:
                         \$MODEL_ROUTER_DIR/models; the launcher appends
                         <FamilyDir>/<variant>). Expected here:
                         \$MODEL_ROUTER_MODELS_DIR/Bonsai-2.5-27B/PTQ1_0-mtp

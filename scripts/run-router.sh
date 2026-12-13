@@ -72,7 +72,7 @@ export MODEL_ROUTER_QWEN4_SERVE_SH="${MODEL_ROUTER_QWEN4_SERVE_SH:-$launchers_di
 export MODEL_ROUTER_STRATA_SERVE_SH="${MODEL_ROUTER_STRATA_SERVE_SH:-$launchers_dir/strata/serve.sh}"
 # One data root: the launchers append <FamilyDir>/<variant> to its models/.
 # MODEL_ROUTER_MODELS_DIR/SLOT_DIR stay as one-off overrides for a bench copy.
-export MODEL_ROUTER_BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
+export MODEL_ROUTER_PRISM_IMAGE="${MODEL_ROUTER_PRISM_IMAGE:-prism:sm89}"
 export MODEL_ROUTER_LLAMACPP_IMAGE="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 export MODEL_ROUTER_PORT="$port"
 export MODEL_ROUTER_BACKEND_PORT="$backend_port"

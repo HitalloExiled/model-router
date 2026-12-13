@@ -31,7 +31,7 @@ ask() {
 }
 
 count() {
-  docker ps --format '{{.Image}}' | grep -Ec 'llama\.cpp:server-cuda|bonsai-llama-4090' || true
+  docker ps --format '{{.Image}}' | grep -Ec 'llama\.cpp:server-cuda|prism:sm89' || true
 }
 
 rc=0

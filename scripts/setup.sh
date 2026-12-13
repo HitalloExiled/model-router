@@ -4,9 +4,9 @@
 #
 # What it does:
 #   1. Checks prerequisites (docker, nvidia-smi, nvidia-docker runtime).
-#   2. Ensures Docker images for all families:
-#        ghcr.io/ggml-org/llama.cpp:server-cuda  (pulled from ghcr.io)
-#        bonsai-llama-4090:sm89               (built from external/prism-ml submodule)
+#   2. Ensures the Docker image of every engine:
+#        ghcr.io/ggml-org/llama.cpp@sha256:...   (pulled from ghcr.io)
+#        prism:sm89                              (built from external/prism-ml submodule)
 #   3. Checks model artifacts for all families (see scripts/download-models.sh).
 #   4. Installs systemd user unit: model-router.net.service
 #   5. Starts/enables the router so model serving works on demand.
@@ -38,7 +38,7 @@ MODEL_ROUTER="${ROOT_DIR}"
 # overrides the binary path.
 ROUTER_BIN="${MODEL_ROUTER_BIN:-${ROOT_DIR}/src/ModelRouter/bin/Release/net11.0/linux-x64/publish/model-router}"
 
-BONSAI_IMAGE="${MODEL_ROUTER_BONSAI_IMAGE:-bonsai-llama-4090:sm89}"
+PRISM_IMAGE="${MODEL_ROUTER_PRISM_IMAGE:-prism:sm89}"
 
 ROUTER_PORT="${MODEL_ROUTER_PORT:-18090}"
 BACKEND_PORT="${MODEL_ROUTER_BACKEND_PORT:-8080}"
@@ -128,23 +128,23 @@ fi
 # Bonsai: PrismML fork of llama.cpp, built from the external/prism-ml
 # submodule at the tagged gitlink. Stock llama.cpp cannot load the ternary
 # packs and would emit garbage, so the label gate below is mandatory.
-if ! docker image inspect "${BONSAI_IMAGE}" >/dev/null 2>&1; then
+if ! docker image inspect "${PRISM_IMAGE}" >/dev/null 2>&1; then
   if [[ ! -f "${ROOT_DIR}/external/prism-ml/CMakeLists.txt" ]]; then
     printf 'error: external/prism-ml submodule is not initialized\n' >&2
     printf '       Run: git -C %s submodule update --init external/prism-ml\n' "${ROOT_DIR}" >&2
     exit 1
   fi
   bonsai_tag="$(git -C "${ROOT_DIR}/external/prism-ml" describe --tags 2>/dev/null || printf 'unknown')"
-  log "Building ${BONSAI_IMAGE} from external/prism-ml (${bonsai_tag}, ~4 min)..."
+  log "Building ${PRISM_IMAGE} from external/prism-ml (${bonsai_tag}, ~4 min)..."
   # The Dockerfile lives in launchers/prism/ but the context is the repo root so that
   # COPY external/prism-ml/ sees the fork (see the root .dockerignore).
   ( cd "${ROOT_DIR}" && docker build -f "${LAUNCHERS}/prism/Dockerfile" \
-      --build-arg PRISM_TAG="${bonsai_tag}" -t "${BONSAI_IMAGE}" . )
+      --build-arg PRISM_TAG="${bonsai_tag}" -t "${PRISM_IMAGE}" . )
 fi
 if [[ -z "$(docker image inspect \
     -f '{{ index .Config.Labels "org.prismml.ternary" }}' \
-    "${BONSAI_IMAGE}" 2>/dev/null)" ]]; then
-  printf 'error: %s is not a PrismML ternary build\n' "${BONSAI_IMAGE}" >&2
+    "${PRISM_IMAGE}" 2>/dev/null)" ]]; then
+  printf 'error: %s is not a PrismML ternary build\n' "${PRISM_IMAGE}" >&2
   printf '       Stock llama.cpp mis-loads PTQ1_0/PQ2_0; rebuild it from external/prism-ml.\n' >&2
   exit 1
 fi
@@ -206,7 +206,7 @@ fi
 # Keeping a second heredoc here is what let the installed unit drift.
 log "Installing systemd user unit: model-router.net.service"
 export MODEL_ROUTER_DIR="${DATA_ROOT}"
-export MODEL_ROUTER_BONSAI_IMAGE="${BONSAI_IMAGE}"
+export MODEL_ROUTER_PRISM_IMAGE="${PRISM_IMAGE}"
 export MODEL_ROUTER_LLAMACPP_IMAGE="${LLAMACPP_IMAGE}"
 bash "${SCRIPT_DIR}/setup-service.sh" \
   --port "${ROUTER_PORT}" --backend-port "${BACKEND_PORT}" --idle "${IDLE_SEC}"

@@ -212,7 +212,7 @@ run: it was conditional on the speed/memory gates, and decode missed the
 git submodule update --init external/prism-ml
 docker build -f launchers/prism/Dockerfile \
     --build-arg PRISM_TAG="$(git -C external/prism-ml describe --tags)" \
-    -t bonsai-llama-4090:sm89 .
+    -t prism:sm89 .
 
 # 2. ternary weights (6.23 GB, MTP head included, + 0.63 GB mmproj)
 hf download prism-ml/Ternary-Bonsai-2.5-27B-GGUF \
@@ -234,7 +234,7 @@ The build therefore passes `PRISM_TAG` explicitly with `describe --tags`
 the Dockerfile only stamps the string for provenance — the gitlink is still the
 build input.
 
-The pre-upgrade image is kept as **`bonsai-llama-4090:sm89-prev`**
+The pre-upgrade image is kept as **`prism:sm89-prev`**
 (`prism-b12128-d7b2896`, image `99e530fb`); `docker tag` it back to `:sm89` to
 roll back the runtime without touching the gitlinks.
 

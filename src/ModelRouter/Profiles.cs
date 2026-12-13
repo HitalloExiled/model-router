@@ -62,7 +62,8 @@ public static class Profiles
     // qwen3.8-only pin and is gone.
     public const string DefaultLlamaCppImage =
         "ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085";
-    public const string DefaultBonsaiImage = "bonsai-llama-4090:sm89";
+    // prism is built locally from the PrismML fork; the tag is the GPU arch.
+    public const string DefaultPrismImage = "prism:sm89";
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by
     // tag because the image is the engine build itself; rollback is the same
     // tag field on MODEL_ROUTER_STRATA_IMAGE.
@@ -108,7 +109,7 @@ public static class Profiles
         string spec = Spec(profile);
         bool mmproj = wantMmproj || IsVisionDefault(profile);
         string image = family == ModelCatalog.Bonsai
-            ? EnvOr("MODEL_ROUTER_BONSAI_IMAGE", DefaultBonsaiImage)
+            ? EnvOr("MODEL_ROUTER_PRISM_IMAGE", DefaultPrismImage)
             : EnvOr("MODEL_ROUTER_LLAMACPP_IMAGE", DefaultLlamaCppImage);
         string weights = ById.TryGetValue(profile, out var spec0) ? spec0.WeightsFile : profile;
         var off = Offload(profile);

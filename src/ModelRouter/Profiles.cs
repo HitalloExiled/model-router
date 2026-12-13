@@ -55,15 +55,14 @@ public static class Profiles
         ModelCatalog.All.ToDictionary(s => s.Id, s => s.Speed, StringComparer.Ordinal);
 
     // Default image refs, kept here so the fallback slot key can include the
-    // build without duplicating the pin in BackendManager.
-    public const string DefaultQwen38Image =
-        "ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089";
-    public const string DefaultBonsaiImage = "bonsai-llama-4090:sm89";
-    // Qwen4 runs on a newer stock build than qwen3.8: b12973 (revision
-    // 59b7165). The bump was evaluated on Qwen3.8 and showed no gain, so the
-    // qwen3.8 pin stays at b12464 and only this family uses b12973.
-    public const string DefaultQwen4Image =
+    // build without duplicating the pin in BackendManager. One pin per engine:
+    // llama.cpp serves qwen3.8 and qwen4 with the same image.
+    // b12973 (revision 59b7165) is the build qwen4 needs; it was measured on
+    // Qwen3.8 with no gain, so sharing it costs nothing. b12464 was the
+    // qwen3.8-only pin and is gone.
+    public const string DefaultLlamaCppImage =
         "ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085";
+    public const string DefaultBonsaiImage = "bonsai-llama-4090:sm89";
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by
     // tag because the image is the engine build itself; rollback is the same
     // tag field on MODEL_ROUTER_STRATA_IMAGE.
@@ -110,9 +109,7 @@ public static class Profiles
         bool mmproj = wantMmproj || IsVisionDefault(profile);
         string image = family == ModelCatalog.Bonsai
             ? EnvOr("MODEL_ROUTER_BONSAI_IMAGE", DefaultBonsaiImage)
-            : family == ModelCatalog.Qwen4
-                ? EnvOr("MODEL_ROUTER_QWEN4_IMAGE", DefaultQwen4Image)
-                : EnvOr("MODEL_ROUTER_QWEN38_IMAGE", DefaultQwen38Image);
+            : EnvOr("MODEL_ROUTER_LLAMACPP_IMAGE", DefaultLlamaCppImage);
         string weights = ById.TryGetValue(profile, out var spec0) ? spec0.WeightsFile : profile;
         var off = Offload(profile);
         string src = string.Join('|',

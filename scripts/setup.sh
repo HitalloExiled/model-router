@@ -116,19 +116,13 @@ log "docker daemon ok; GPU visible"
 # ---------------------------------------------------------------------------
 log "Ensuring docker images..."
 
-QWEN38_IMAGE="${MODEL_ROUTER_QWEN38_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089}"
-QWEN4_IMAGE="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
+LLAMACPP_IMAGE="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 
-if ! docker image inspect "${QWEN38_IMAGE}" >/dev/null 2>&1; then
-  log "Pulling ${QWEN38_IMAGE} (first time, ~7GB)..."
-  docker pull "${QWEN38_IMAGE}"
-fi
-
-# Qwen4's own build (b12973). It is pinned by digest because the mutable
-# server-cuda tag has moved past it; the qwen3.8 pin stays on its own build.
-if ! docker image inspect "${QWEN4_IMAGE}" >/dev/null 2>&1; then
-  log "Pulling ${QWEN4_IMAGE} (qwen4, ~7GB)..."
-  docker pull "${QWEN4_IMAGE}"
+# One build for the whole llama.cpp engine (qwen3.8 and qwen4). Pinned by
+# digest because the mutable server-cuda tag has moved past it.
+if ! docker image inspect "${LLAMACPP_IMAGE}" >/dev/null 2>&1; then
+  log "Pulling ${LLAMACPP_IMAGE} (first time, ~7GB)..."
+  docker pull "${LLAMACPP_IMAGE}"
 fi
 
 # Bonsai: PrismML fork of llama.cpp, built from the external/prism-ml
@@ -208,12 +202,12 @@ if [[ ! -x "${ROUTER_BIN}" ]]; then
 fi
 
 # Single source of truth for the unit (setup-service.sh): it owns the
-# ExecStart, the KillMode/TimeoutStopSec shutdown contract and the qwen4 env.
+# ExecStart, the KillMode/TimeoutStopSec shutdown contract and the image envs.
 # Keeping a second heredoc here is what let the installed unit drift.
 log "Installing systemd user unit: model-router.net.service"
 export MODEL_ROUTER_DIR="${DATA_ROOT}"
 export MODEL_ROUTER_BONSAI_IMAGE="${BONSAI_IMAGE}"
-export MODEL_ROUTER_QWEN4_IMAGE="${QWEN4_IMAGE}"
+export MODEL_ROUTER_LLAMACPP_IMAGE="${LLAMACPP_IMAGE}"
 bash "${SCRIPT_DIR}/setup-service.sh" \
   --port "${ROUTER_PORT}" --backend-port "${BACKEND_PORT}" --idle "${IDLE_SEC}"
 

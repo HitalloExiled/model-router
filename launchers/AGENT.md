@@ -38,16 +38,18 @@ Guidance for coding agents working in this repository.
 
 ## llama.cpp image pin
 
-- `launchers/llama.cpp/serve.sh` and the router's `Qwen38Image` pin
-  `ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089`
-  (`b12464`, revision `d3c3e24`, 2026-11-17). Both must name the same digest.
+- `launchers/llama.cpp/serve.sh` and the router's `LlamaCppImage` pin
+  `ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085`
+  (`b12973`, revision `59b7165`). One image for the whole engine (qwen3.8 and
+  qwen4, one env: `MODEL_ROUTER_LLAMACPP_IMAGE`). Both files must name the
+  same digest.
 - Per-build `server-cuda-bNNNNN` tags stopped at `b12429`, so the mutable
   `server-cuda` tag is the only channel and the digest is what actually
   freezes the build.
-- `qwen4` pins its own digest (`b12973`); bumping one family must not
-  silently move the other.
-- To bump: pull the new image, boot a profile, smoke test
+- `b12464` was the qwen3.8-only pin; `b12973` measured no gain on Qwen3.8, so
+  the engine shares it. A bump moves both families at once.
+- To bump: pull the new image, boot a profile of each family, smoke test
   reasoning/tool calls/prefix cache, then update both files with the new
   digest.
 - Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-  `MODEL_ROUTER_QWEN38_IMAGE` (and `b12110`/v0.9.0 before that).
+  `MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12110`/v0.9.0 before that).

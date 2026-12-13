@@ -51,15 +51,13 @@ done
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x384k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:3x128k --slot-key)" ]]
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x512k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:4x128k --slot-key)" ]]
 
-# ---- image pins (parsed from the script; a tag lookup would not prove the
+# ---- image pin (parsed from the script; a tag lookup would not prove the
 # exact build is present locally). ----
-img38="$(sed -n 's/^qwen38_image="${MODEL_ROUTER_QWEN38_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
-img4="$(sed -n 's/^qwen4_image="${MODEL_ROUTER_QWEN4_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
-img38="${img38:-ghcr.io/ggml-org/llama.cpp:server-cuda}"
-img4="${img4:-ghcr.io/ggml-org/llama.cpp}"
+img="$(sed -n 's/^llamacpp_image="${MODEL_ROUTER_LLAMACPP_IMAGE:-\(.*\)}"$/\1/p' "$root/serve.sh")"
+img="${img:-ghcr.io/ggml-org/llama.cpp}"
 
 # ---- qwen3.8 file math (needs the pinned image for the inspect gate) ----
-if command -v docker >/dev/null 2>&1 && docker image inspect "$img38" >/dev/null 2>&1; then
+if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2>&1; then
   mkdir -p -- "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco"
   truncate -s 1G "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
   truncate -s 12G "$tmp/models/Qwen3.8-27B/IQ3_S-gsq-rco/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
@@ -84,7 +82,7 @@ if command -v docker >/dev/null 2>&1 && docker image inspect "$img38" >/dev/null
 fi
 
 # ---- qwen4 file math (needs the pinned image for the inspect gate) ----
-if command -v docker >/dev/null 2>&1 && docker image inspect "$img4" >/dev/null 2>&1; then
+if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2>&1; then
   mkdir -p "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS" "$tmp/models/Qwen4-35B-A3B/UD-IQ3_XXS" "$tmp/models/Qwen4-35B-A3B/GSQ-RCO-IQ3_XXS"
   truncate -s 20516282464 "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
   truncate -s 11520258240 "$tmp/models/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"

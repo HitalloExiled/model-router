@@ -20,18 +20,16 @@ Run `./check.sh` to validate.
 
 ## Runtime pin
 
-The CUDA image is pinned **by digest** in `BackendManager` and `serve.sh`:
-
-    ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b21...
-
-`b12464` (revision `d3c3e24`, 2026-11-17). Per-build `server-cuda-bXXXX` tags
-stopped at `b12429`, so the mutable `server-cuda` tag is the only channel and
-the digest is what actually freezes the build.
+The engine uses one pinned image for both families, described under the
+qwen4 runtime pin below: `b12973` (revision `59b7165`), named once in
+`BackendManager` and `serve.sh`. qwen3.8 ran `b12464` (revision `d3c3e24`,
+2026-11-17) before the pin was unified; b12973 measured no gain on Qwen3.8,
+so the move costs nothing.
 
 Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-`MODEL_ROUTER_QWEN38_IMAGE` (and `b12110`/v0.9.0 before that).
+`MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12110`/v0.9.0 before that).
 
-A/B 2026-11-20, same model/prompt, 3 runs per profile for 1x200k:
+A/B 2026-11-20 (b12464 vs b12375), same model/prompt, 3 runs per profile for 1x200k:
 prefill 2461.8 → 2431.6 t/s (-1.2%), decode 89.1 → 88.5 (-0.7%), MTP 112/71 and
 VRAM unchanged. Across 1x256k/2x96k/4x64k/1x64k-vision the deltas stayed within run-to-run
 noise; slot save/restore 200/200 (cache_n 3,862), tool call and vision pass.
@@ -286,12 +284,14 @@ The pre-flight estimate is recalibrated from these points: q4_0 KV costs
 ## Runtime pin
 
 The CUDA image is pinned **by digest** in `BackendManager` and
-`serve.sh`:
+`serve.sh`, one image for the whole engine:
 
     ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085
 
-`b12973` (revision `59b7165`). The qwen3.8 family stays on b12464: the bump
-measured no gain on Qwen3.8. Override with `MODEL_ROUTER_QWEN4_IMAGE`.
+`b12973` (revision `59b7165`). qwen4 needs this build and it measured no gain
+on Qwen3.8, so qwen3.8 and qwen4 share it. Per-build `server-cuda-bXXXX` tags
+stopped at `b12429`; the digest is what freezes the build. Override with
+`MODEL_ROUTER_LLAMACPP_IMAGE`.
 
 ## Artifacts
 

@@ -55,21 +55,20 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string StrataServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_STRATA_SERVE_SH")
         ?? LauncherPath("strata", "serve.sh");
-    // Pinned by digest: per-build server-cuda-bXXXX tags stopped at b12429, so the
-    // mutable tag is the only channel. Digest below is b12464 (revision d3c3e24);
-    // rollback is ghcr.io/ggml-org/llama.cpp:server-cuda-b12375.
-    // b12679 was evaluated on 2026-11-24 and rolled back: no throughput gain
-    // (prefill -5.6%) and its recurrent-state fixes #31913/#32434/#32137 were
-    // latent, never observed in our traffic.
-    public static readonly string Qwen38Image = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_QWEN38_IMAGE") ?? Profiles.DefaultQwen38Image;
+    // One pin for the whole llama.cpp engine (qwen3.8 + qwen4): b12973
+    // (revision 59b7165). Pinned by digest because per-build server-cuda-bXXXX
+    // tags stopped at b12429 and the mutable tag moves on every upstream
+    // build. b12464 was the qwen3.8-only pin; b12973 was measured there with
+    // no gain, so the engine shares it. b12679 was evaluated on 2026-11-24 and
+    // rolled back: no throughput gain (prefill -5.6%) and its recurrent-state
+    // fixes #31913/#32434/#32137 were latent, never observed in our traffic.
+    // Rollback: server-cuda-b12375.
+    public static readonly string LlamaCppImage = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_LLAMACPP_IMAGE") ?? Profiles.DefaultLlamaCppImage;
     public static readonly string BonsaiImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_BONSAI_IMAGE") ?? Profiles.DefaultBonsaiImage;
-    // Qwen4 is the only family on b12973; the qwen3.8 pin stays b12464 (the bump
-    // measured no gain there). The launcher reads the same env with the same
-    // default, so the container image matches this list exactly.
-    public static readonly string Qwen4Image = Environment.GetEnvironmentVariable(
-        "MODEL_ROUTER_QWEN4_IMAGE") ?? Profiles.DefaultQwen4Image;
+    // The launcher reads the same env with the same default, so the container
+    // image matches this list exactly.
     public static readonly string StrataImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_STRATA_IMAGE") ?? Profiles.DefaultStrataImage;
 
@@ -91,7 +90,7 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string LogDir = Layout.LogDir;
     public static readonly string BootLog = Path.Combine(LogDir, "backend-boot.log");
     private static readonly string[] BackendImages =
-        { Qwen38Image, BonsaiImage, Qwen4Image, StrataImage };
+        { LlamaCppImage, BonsaiImage, StrataImage };
     // docker commands are constant: keep them as static readonly arrays
     // instead of allocating a new one at every call (CA1861). RunAsync only
     // reads them (cmd[0] and cmd.Skip(1)), so sharing is safe.
@@ -1224,7 +1223,7 @@ public sealed class BackendManager : IAsyncDisposable
     {
         if (image == StrataImage) return Engines.Strata;
         if (image == BonsaiImage) return Engines.Prism;
-        if (image == Qwen38Image || image == Qwen4Image) return Engines.LlamaCpp;
+        if (image == LlamaCppImage) return Engines.LlamaCpp;
         return null;
     }
 

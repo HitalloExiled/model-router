@@ -37,14 +37,13 @@ export LC_ALL=C LC_NUMERIC=C
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-# Pinned builds. The floating :server-cuda tag moves on every upstream build;
-# bump these refs deliberately and only when the A/B shows a real gain.
-# qwen3.8: b12464 (revision d3c3e24, 2026-11-17). b12679 was evaluated on
-# 2026-11-24 and rolled back (no throughput gain, prefill -5.6%). Rollback:
-# server-cuda-b12375. qwen4 keeps its own build (b12973, revision 59b7165) so
-# bumping one family never drags the other.
-qwen38_image="${MODEL_ROUTER_QWEN38_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:ae96e52f8b2106ea82bad786ee2d08bb9b0a8c93403df9c27ae1bf065a118089}"
-qwen4_image="${MODEL_ROUTER_QWEN4_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
+# Pinned build. The floating :server-cuda tag moves on every upstream build;
+# bump this ref deliberately and only when the A/B shows a real gain.
+# llama.cpp: b12973 (revision 59b7165), one image for the whole engine (qwen3.8
+# and qwen4). b12464 was the qwen3.8-only pin; b12973 was measured there with
+# no gain, so the engine shares it. b12679 was evaluated on 2026-11-24 and
+# rolled back (no throughput gain, prefill -5.6%). Rollback: server-cuda-b12375.
+llamacpp_image="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
 
 usage() {
   cat <<USAGE
@@ -74,12 +73,11 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>] [--port N]
   -- <args...>   extra args appended to llama-server
 
 Env:
-  MODEL_ROUTER_QWEN38_IMAGE  qwen3.8 image (default: b12464 digest)
-  MODEL_ROUTER_QWEN4_IMAGE  qwen4 image (default: b12973 digest)
-  MODEL_ROUTER_MODELS_DIR   base model dir (default: \$MODEL_ROUTER_DIR/models;
-                    appends <FamilyDir>/<variant>)
+  MODEL_ROUTER_LLAMACPP_IMAGE  llama.cpp image, both families (default: b12973 digest)
+  MODEL_ROUTER_MODELS_DIR      base model dir (default: \$MODEL_ROUTER_DIR/models;
+                               appends <FamilyDir>/<variant>)
   MODEL_ROUTER_SLOT_CACHE_DIR  host dir bound to /slot-cache
-                    (default: \$MODEL_ROUTER_DIR/cache/slots)
+                               (default: \$MODEL_ROUTER_DIR/cache/slots)
 
 Measured on the RTX 4090. qwen3.8: q4_0/q8_0 KV calibrated; qwen4: IQ4_XS
 2x128K ~21.8 GB used / 2.4 GiB free, 144 t/s short decode; IQ3_XXS 128/200/256K
@@ -183,7 +181,7 @@ fi
 # ---- per-family geometry ----
 case "$family" in
   qwen3.8)
-    docker_image="$qwen38_image"
+    docker_image="$llamacpp_image"
     mmproj_name="mmproj-Qwen3.8-27B-BF16.gguf"
     ncmoe=0; moe_cache_mib=0; expert_mib=0
     [[ -n "$port" ]] || port="${MODEL_ROUTER_QWEN38_PORT:-18090}"
@@ -223,7 +221,7 @@ case "$family" in
     esac
     default_slots="${default_slots:-1}";;
   qwen4)
-    docker_image="$qwen4_image"
+    docker_image="$llamacpp_image"
     mmproj_name="Qwen4-35B-A3B-mmproj-F16.gguf"
     [[ -n "$port" ]] || port="${MODEL_ROUTER_QWEN4_PORT:-18092}"
     case "$variant:$tier" in

@@ -172,7 +172,47 @@ and `container_shmem_mib`.
 
 Overrides, no code change: `MODEL_ROUTER_STRATA_CACHE_MIB`,
 `MODEL_ROUTER_STRATA_CACHE_FLOOR_MIB`, `MODEL_ROUTER_STRATA_MEMORY_GIB`,
-`MODEL_ROUTER_STRATA_MEMORY_SWAP_GIB`.
+`MODEL_ROUTER_STRATA_MEMORY_SWAP_GIB`, `MODEL_ROUTER_STRATA_PLE_IO` (next
+section).
+
+## PLE table: `--ple-io` (measured 2026-12-15)
+
+The n-gram/PLE table of the GSQ quant is a 21.76 GB GGUF
+(`…-00002-of-00002.gguf` → `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf`). The engine
+decides its residency **at boot by a resident-RAM policy** and never
+re-evaluates: with 52 GiB free it mlock's the whole table (`PLE table locked in
+RAM (--ple-io ram chosen by the residency policy)`). Those pages are
+`Mlocked`/`Unevictable`, sit **outside the container cgroup** (`--memory 44g`
+does not cover them) and consume exactly the headroom the parking floor above
+needs. On a 62.5 GiB host with the desktop up, two sessions on the 2x192k tier
+left 3.4–5.8 GiB: the engine logged `skip parking … short by 5051 MiB`, each
+conversation discarded the other's KV (82k/116k tokens → re-prefill) and the
+router's 4096 MiB floor produced 24 503/unload events in 3 h.
+
+`MODEL_ROUTER_STRATA_PLE_IO` adds the flag to `STRATA_SET`, so it is part of the
+fast-path config validation: **changing the value invalidates the saved launch
+config once** and the next boot goes through the entrypoint (~50 s instead of
+~15 s). Bumping a key's value invalidates; merely removing a key from the
+default does not (an old config keeps the stale flag).
+
+| value | behaviour | measured (2x192k, cold prompt) |
+|---|---|---|
+| `mmap` (default) | pages stay in page cache: reclaimable and counted in `MemAvailable` | `MemAvailable` 24–25 GiB, `Mlocked` ~0, parking works (`parked 4 … bytes=1056414032`); prefill 8k/32k/100k **2.0/2.5/3.0 kt/s**; decode **220/210/224 t/s** |
+| `ram` | engine policy: mlock the whole 20.3 GiB table | fastest prefill/decode (**4.1–4.3/4.2/3.7 kt/s**, **235/235/231 t/s**) but only 4–6 GiB available, parking blocked |
+| `direct` | no cache; 4 KiB reads straight from disk | worst of both: prefill 1.1/2.0 kt/s, decode 181/196 t/s; the engine itself warns (`6,700 rows/s, about 27 MB/s`) and recommends ram or mmap |
+| `auto` | no flag: the engine's residency policy decides | the pre-2026-12-15 behaviour |
+
+Method: one unique prompt per run (`cache_n=0`, `temperature=0`), prefill/decode
+read from the engine's `timings`. The PLE file lives on NTFS/fuseblk; on
+ext4/NVMe `mmap`/`direct` should be much faster (the engine's own warning cites
+40–100× on DRAM-less NVMe) — not measured here.
+
+The trade-off accepted on 2026-12-15: `mmap` costs **+2.0 s of cold prefill at
+8k and +5.0 s at 32k** (once per conversation; the prompt cache covers repeats)
+and **-6…-11 % decode**, in exchange for 20 GiB of RAM and working parking,
+against an 82k–116k-token re-prefill (~30 s+) and the 503/unload path when
+parking is impossible. The 100k prefill — the regime of long sessions — only
+loses 18 %. `direct` was rejected: worse than `mmap` at everything.
 
 ## Router integration
 

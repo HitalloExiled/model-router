@@ -102,6 +102,10 @@ Env:
                  <data>/api-key (0600).
   MODEL_ROUTER_MODELS_DIR     base model dir (default: \$MODEL_ROUTER_DIR/models)
   MODEL_ROUTER_STRATA_SET     engine --set overrides (default: prefill=512 vram-reserve-mib=300)
+  MODEL_ROUTER_STRATA_PLE_IO  PLE/n-gram table residency: mmap (default; page
+                 cache, reclaimable, lets conversations park), ram (engine
+                 policy; mlock's ~20 GiB), direct (reads from disk) or auto
+                 (no flag: engine residency policy)
   MODEL_ROUTER_STRATA_MIN_FREE_MIB  advisory free-VRAM floor (default: 16000)
   MODEL_ROUTER_STRATA_FAST_BOOT  1 (default): start serve.server --config
                  directly when the tier is already prepared; 0: always the
@@ -232,6 +236,22 @@ if [[ " $strata_set " != *" conversation-cache-mib="* ]]; then
 fi
 if [[ " $strata_set " != *" conversation-cache-min-free-mib="* ]]; then
   strata_set="$strata_set conversation-cache-min-free-mib=$cache_floor_mib"
+fi
+# PLE/n-gram table residency: the other ~20 GiB of the engine's footprint. The
+# engine's own policy mlock's the whole table at boot while RAM still looks
+# plentiful and never re-evaluates, so those pages sit outside the cgroup and
+# starve the parking floor above. mmap keeps them in page cache (reclaimable,
+# counted in MemAvailable); ram mlock's them; direct reads from disk; auto
+# leaves the choice to the engine's residency policy. See README "PLE table".
+ple_io="${MODEL_ROUTER_STRATA_PLE_IO:-mmap}"
+case "$ple_io" in
+  ram|mmap|direct|auto) ;;
+  *) printf 'error: MODEL_ROUTER_STRATA_PLE_IO=%s (want ram|mmap|direct|auto)\n' "$ple_io" >&2; exit 1 ;;
+esac
+# "auto" passes no flag (engine policy); a caller who pins ple-io through
+# MODEL_ROUTER_STRATA_SET keeps their value.
+if [[ "$ple_io" != "auto" && " $strata_set " != *" ple-io="* ]]; then
+  strata_set="$strata_set ple-io=$ple_io"
 fi
 
 # ---- model files ----

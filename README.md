@@ -108,6 +108,136 @@ at the repo root when it exists (a symlink to that same file keeps a single
 source) through `scripts/lib/env.sh`; `MODEL_ROUTER_ENV_FILE` overrides the
 path and anything already exported wins.
 
+## Environment variable reference
+
+Every knob the project reads, with its default. Precedence is always: a value
+already exported in the shell > `--flag` on the script > `environment.d`/`.env`
+> the default below. Launchers also accept their own flags, which win over the
+env (`launchers/<engine>/serve.sh --help`).
+
+### Router process
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_PORT` | `18090` | router listen port |
+| `MODEL_ROUTER_BACKEND_PORT` | `8080` | port of the native (llama.cpp/prism) backend |
+| `MODEL_ROUTER_IDLE_SEC` | `21600` | idle seconds before the router unloads the backend |
+| `MODEL_ROUTER_DRAIN_TIMEOUT` | `300` | seconds to drain in-flight streams before a tier swap; on timeout the request gets 503 and the resident tier stays |
+| `MODEL_ROUTER_INFERENCE_ENGINE` | `llama.cpp` | `llama.cpp` or `strata` for the whole process; invalid value warns and stays on llama.cpp |
+| `MODEL_ROUTER_MMPROJ_STICKY` | `1` | `0` stops keeping a vision boot sticky for the family |
+
+### Paths and layout
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_DIR` | `${XDG_DATA_HOME:-~/.local/share}/model-router` | data root: `cache/`, `data/` and `models/` derive from it |
+| `MODEL_ROUTER_CACHE_DIR` | `$DIR/cache` | derived state, safe to lose |
+| `MODEL_ROUTER_DATA_DIR` | `$DIR/data` | durable state (logs, Strata pack/vision/key) |
+| `MODEL_ROUTER_MODELS_DIR` | `$DIR/models` | weights; launchers append `<FamilyDir>/<variant>` |
+| `MODEL_ROUTER_LOG_DIR` | `$DATA/logs` | `backend-boot.log`, `slot-restore.log` |
+| `MODEL_ROUTER_STRATA_DATA_DIR` | `$DATA/strata` | Strata data root; the router passes it to the launcher |
+| `MODEL_ROUTER_INSTALL_DIR` | checkout (walk up from the binary) | repo that owns `launchers/` |
+| `MODEL_ROUTER_SLOT_CACHE_DIR` | `$DIR/cache/slots` | set by the router for the launcher; mounted at `/slot-cache` |
+| `MODEL_ROUTER_ENV_FILE` | `<repo>/.env` | file `scripts/lib/env.sh` reads; the unit's `environment.d` file is the single source on this machine |
+| `XDG_DATA_HOME` | — | fallback base for `MODEL_ROUTER_DIR` (absolute only) |
+
+The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
+`MODEL_ROUTER_SLOT_DIR` are not read; they only appear as source paths in
+`scripts/migrate-data-dir.sh` (`--old-models`, `--old-slots`).
+
+### Launchers and images
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_QWEN38_SERVE_SH` | `launchers/llama.cpp/serve.sh` | launcher for `qwen3.8:*` |
+| `MODEL_ROUTER_QWEN4_SERVE_SH` | `launchers/llama.cpp/serve.sh` | launcher for `qwen4:*` |
+| `MODEL_ROUTER_BONSAI_SERVE_SH` | `launchers/prism/serve.sh` | launcher for `bonsai-*:*` |
+| `MODEL_ROUTER_STRATA_SERVE_SH` | `launchers/strata/serve.sh` | launcher used when `engine=strata` |
+| `MODEL_ROUTER_LLAMACPP_IMAGE` | `ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3…` | llama.cpp image (b12973), shared by qwen3.8 and qwen4 |
+| `MODEL_ROUTER_PRISM_IMAGE` | `prism:sm89` | local PrismML fork image for Bonsai |
+| `MODEL_ROUTER_STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.31-cuda13` | Strata engine image |
+
+### Host memory guard and slot cache
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_MEM_WARN_MIB` | `8192` | `MemAvailable` target; below it the router refuses new work and unloads an idle backend |
+| `MODEL_ROUTER_MEM_FLOOR_MIB` | `4096` | hard floor: never admissible below this |
+| `MODEL_ROUTER_SLOT_PERSIST` | `1` | `0` disables warm-slot save/restore |
+| `MODEL_ROUTER_SLOT_DISK_MIB` | `32768` | slot-cache cap; oldest dumps pruned after a successful save |
+| `MODEL_ROUTER_SLOT_IO_TIMEOUT` | `300` | seconds per save/restore request |
+| `MODEL_ROUTER_SLOT_SAVE_MIN` | `2048` | prompts below this many tokens are not worth a dump |
+
+### Prefill admission gate
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_PREFILL_GATE` | `1` | enables the gate |
+| `MODEL_ROUTER_PREFILL_GATE_ENFORCE` | `1` | `0` decides/logs but never waits |
+| `MODEL_ROUTER_PREFILL_GATE_MIN` | `1024` | prompt tokens below which the gate is skipped |
+| `MODEL_ROUTER_PREFILL_GATE_TIMEOUT` | `10` | max seconds waiting for a slot |
+| `MODEL_ROUTER_PREFILL_GATE_POLL` | `0.5` | poll interval, seconds |
+| `MODEL_ROUTER_PREFILL_GATE_COLD` | `0` | `1` gates cold boots too |
+| `MODEL_ROUTER_PREFILL_GATE_COLD_MIN` | `8192` | cold prompts at/above this are gated when `COLD=1` |
+| `MODEL_ROUTER_PREFILL_GATE_DIAG` | `1` | decision lines in the log |
+| `MODEL_ROUTER_PREFILL_GATE_DIAG_VERBOSE` | `0` | per-poll detail |
+| `MODEL_ROUTER_PREFILL_PREFIX_TTL` | `3600` | seconds a prompt-prefix hash is remembered |
+| `MODEL_ROUTER_PREFILL_PREFIX_MAX` | `4096` | cap of remembered prefixes |
+
+### Bonsai / Prism launcher
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_BONSAI_MTP` | `auto` | MTP speculative decoding: `auto`, `on`, `off` |
+| `MODEL_ROUTER_BONSAI_KV_TYPE` | catalog per profile | KV type override (experiment): `q4_0`, `q8_0`, `pq2_0m` |
+| `MODEL_ROUTER_BONSAI_EXPERIMENT_ENV` | `launchers/prism/experiment.env` | `KEY=VALUE` file with the two overrides above, for A/B runs without a service restart (git-ignored) |
+| `MODEL_ROUTER_BONSAI_PORT` | `18091` | port when the launcher is run directly |
+| `MODEL_ROUTER_MIN_HEADROOM_MIB` | `2048` | free VRAM the gate wants |
+| `MODEL_ROUTER_NO_VRAM_CHECK` | `0` | `1` skips the advisory free-VRAM gate |
+| `MODEL_ROUTER_MODELS_DIR` | `$MODEL_ROUTER_DIR/models` | as above |
+
+### llama.cpp launcher
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_QWEN38_PORT` | `18090` | port for `qwen3.8` when run directly |
+| `MODEL_ROUTER_QWEN4_PORT` | `18092` | port for `qwen4` when run directly |
+| `MODEL_ROUTER_MIN_HEADROOM_MIB` | `512` | free VRAM the gate wants |
+| `MODEL_ROUTER_NO_VRAM_CHECK` | `0` | `1` skips the gate |
+| `MODEL_ROUTER_SLOT_CACHE_DIR` | `$MODEL_ROUTER_DIR/cache/slots` | host dir bound to `/slot-cache` |
+
+### Strata launcher
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_STRATA_SET` | `prefill=512 vram-reserve-mib=300` | engine `--set` overrides (`name=value`, repeatable); unknown names warn, not refuse |
+| `MODEL_ROUTER_STRATA_PLE_IO` | `mmap` | PLE/n-gram table residency: `mmap` (page cache, reclaimable), `ram` (engine policy, mlock), `direct` (disk reads), `auto` (no flag: engine policy) — see `launchers/strata/README.md` |
+| `MODEL_ROUTER_STRATA_CACHE_MIB` | `ctx/64`, clamped `2048–8192` | RAM conversation-cache budget |
+| `MODEL_ROUTER_STRATA_CACHE_FLOOR_MIB` | `8192` | RAM kept free; the engine refuses to park conversations below it |
+| `MODEL_ROUTER_STRATA_MEMORY_GIB` | `38 + ceil(ctx/64k)` | container cgroup ceiling (backstop) |
+| `MODEL_ROUTER_STRATA_MEMORY_SWAP_GIB` | same as memory | cgroup swap ceiling (no swap by default) |
+| `MODEL_ROUTER_STRATA_FAST_BOOT` | `1` | `0` always goes through the image entrypoint |
+| `MODEL_ROUTER_STRATA_MIN_FREE_MIB` | `16000` | advisory free-VRAM floor |
+| `MODEL_ROUTER_STRATA_VRAM_STRICT` | `0` | `1` turns the VRAM gate into exit 3 |
+| `MODEL_ROUTER_STRATA_PORT` | `18093` | port when run directly |
+| `MODEL_ROUTER_NO_VRAM_CHECK` | `0` | `1` skips the free-VRAM gate |
+
+A key set through `MODEL_ROUTER_STRATA_SET` wins over the individual knob that
+derives it (`conversation-cache-mib`, `conversation-cache-min-free-mib`,
+`ple-io`); `MODEL_ROUTER_STRATA_PLE_IO=auto` passes no flag and leaves the
+choice to the engine's residency policy.
+
+### Scripts and probes
+
+| variable | default | meaning |
+|---|---|---|
+| `MODEL_ROUTER_BIN` | `src/ModelRouter/bin/Release/net11.0/linux-x64/publish/model-router` | AOT binary `run-router.sh`/`setup.sh` exec |
+| `MODEL_ROUTER_MAIN_DIR` | repo root | checkout `setup-service.sh` copies the unit's launchers from (e.g. a worktree) |
+| `MODEL_ROUTER_URL` | `http://127.0.0.1:18090/v1` | router URL used by `scripts/probe-exclusive.sh` |
+| `E2E_BASE`, `E2E_MODEL`, `E2E_RUNS`, `E2E_LINES`, `E2E_MAX_TOKENS`, `E2E_SAMPLES`, `E2E_SHIFT`, `E2E_IGNORE_EOS`, `E2E_OUT`, `E2E_TAG`, `E2E_BACKEND`, `E2E_SLOT`, `E2E_SLOT_FILE` | per probe | knobs of the file-based probes under `probes/` |
+| `DOTNET_ROOT` | `/usr/lib64/dotnet` | set by `scripts/setup-service.sh`; `roslynator` needs it |
+| `TMPDIR` | — | used by `scripts/setup.sh` for staging |
+
 ## Qwen4-35B-A3B tiers
 
 `launchers/llama.cpp/serve.sh` boots the Unsloth UD quants and the opt-in

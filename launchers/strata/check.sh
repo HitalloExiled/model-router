@@ -132,6 +132,20 @@ grep -q -- 'MODEL=GSQ-RCO-IQ3_XXS' <<<"$out"
 # 8 GiB floor, 44 GiB cgroup.
 grep -q -- 'conversation-cache-mib=6144' <<<"$out"
 grep -q -- '--memory 44g' <<<"$out"
+# PLE table residency rides in STRATA_SET: mmap by default (reclaimable page
+# cache; mlock'ing 20.3 GiB blocks the parking floor), overridable by env, a
+# ple-io= inside STRATA_SET wins, and auto passes no flag at all.
+grep -q -- 'ple-io=mmap' <<<"$out"
+out="$(MODEL_ROUTER_STRATA_PLE_IO=ram run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run)"
+grep -q -- 'ple-io=ram' <<<"$out"
+! grep -q -- 'ple-io=mmap' <<<"$out"
+out="$(MODEL_ROUTER_STRATA_PLE_IO=auto run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run)"
+! grep -q -- 'ple-io=' <<<"$out"
+out="$(MODEL_ROUTER_STRATA_SET='ple-io=direct' \
+  run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run)"
+grep -q -- 'ple-io=direct' <<<"$out"
+! grep -q -- 'ple-io=mmap' <<<"$out"
+! MODEL_ROUTER_STRATA_PLE_IO=bogus run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run >/dev/null 2>&1
 
 out="$(run --profile qwen4:UD-IQ3_XXS:1x256k --context 65536 --parallel 1 --no-vram-check --dry-run)"
 grep -q -- 'CONTEXT=65536' <<<"$out"
@@ -167,6 +181,7 @@ cat > "$data/state/strata/launch/mr-qwen4-ud-iq3_xxs-1x256k.json" <<'JSON'
            "--expert-profile", "/data/Strata-data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/expert-profile.bin",
            "--kv", "q4_0", "--max-context", "262144",
            "--prefill", "512", "--vram-reserve-mib", "300",
+           "--ple-io", "mmap",
            "--conversation-cache-mib", "4096",
            "--conversation-cache-min-free-mib", "8192"]
 }
@@ -204,6 +219,31 @@ grep -q -- 'STRATA_NO_ACQUIRE=1' <<<"$out"
 grep -q -- 'model-router.boot=fast' <<<"$out"
 # The entrypoint's settings are not used in this mode.
 ! grep -q -- 'MODEL_PATH=/model' <<<"$out"
+
+# A config written before the PLE default (no --ple-io) is stale for this
+# boot: the key is in STRATA_SET but absent from the config, so it takes one
+# entrypoint boot and gets rewritten with the flag.
+cfg_json="$data/state/strata/launch/mr-qwen4-ud-iq3_xxs-1x256k.json"
+python3 - "$cfg_json" <<'PY'
+import json, sys
+path = sys.argv[1]
+cfg = json.load(open(path))
+args = cfg["args"]
+i = args.index("--ple-io")
+del args[i:i + 2]
+json.dump(cfg, open(path, "w"))
+PY
+out="$(run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check --dry-run)"
+grep -q -- 'model-router.boot=entrypoint' <<<"$out"
+python3 - "$cfg_json" <<'PY'
+import json, sys
+path = sys.argv[1]
+cfg = json.load(open(path))
+args = cfg["args"]
+j = args.index("--conversation-cache-mib")
+args[j:j] = ["--ple-io", "mmap"]
+json.dump(cfg, open(path, "w"))
+PY
 
 # A different context is not the config's: fall back to the entrypoint.
 out="$(run --profile qwen4:UD-IQ3_XXS:1x256k --context 65536 --no-vram-check --dry-run)"

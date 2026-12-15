@@ -211,7 +211,7 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 | variable | default | meaning |
 |---|---|---|
 | `MODEL_ROUTER_STRATA_SET` | `prefill=512 vram-reserve-mib=300` | engine `--set` overrides (`name=value`, repeatable); unknown names warn, not refuse |
-| `MODEL_ROUTER_STRATA_PLE_IO` | `mmap` | PLE/n-gram table residency: `mmap` (page cache, reclaimable), `ram` (engine policy, mlock), `direct` (disk reads), `auto` (no flag: engine policy) — see `launchers/strata/README.md` |
+| `MODEL_ROUTER_STRATA_PLE_IO` | `auto` | PLE/n-gram table residency: `auto` (no flag: engine residency policy), `mmap` (page cache, reclaimable), `ram` (mlock the table), `direct` (disk reads). This install sets `mmap` in `environment.d` — see `launchers/strata/README.md` |
 | `MODEL_ROUTER_STRATA_CACHE_MIB` | `ctx/64`, clamped `2048–8192` | RAM conversation-cache budget |
 | `MODEL_ROUTER_STRATA_CACHE_FLOOR_MIB` | `8192` | RAM kept free; the engine refuses to park conversations below it |
 | `MODEL_ROUTER_STRATA_MEMORY_GIB` | `38 + ceil(ctx/64k)` | container cgroup ceiling (backstop) |
@@ -224,8 +224,10 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 
 A key set through `MODEL_ROUTER_STRATA_SET` wins over the individual knob that
 derives it (`conversation-cache-mib`, `conversation-cache-min-free-mib`,
-`ple-io`); `MODEL_ROUTER_STRATA_PLE_IO=auto` passes no flag and leaves the
-choice to the engine's residency policy.
+`ple-io`). `MODEL_ROUTER_STRATA_PLE_IO` defaults to `auto` (no flag: the
+engine's residency policy); an install that needs the RAM back puts
+`MODEL_ROUTER_STRATA_PLE_IO=mmap` in the environment file, as this machine
+does.
 
 ### Scripts and probes
 

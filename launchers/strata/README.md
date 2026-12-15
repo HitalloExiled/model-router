@@ -193,14 +193,17 @@ router's 4096 MiB floor produced 24 503/unload events in 3 h.
 fast-path config validation: **changing the value invalidates the saved launch
 config once** and the next boot goes through the entrypoint (~50 s instead of
 ~15 s). Bumping a key's value invalidates; merely removing a key from the
-default does not (an old config keeps the stale flag).
+default does not (an old config keeps the stale flag). The launcher default is
+`auto` (no flag); this install sets `MODEL_ROUTER_STRATA_PLE_IO=mmap` in
+`~/.config/environment.d/model-router.conf`, so the container gets `--ple-io
+mmap`.
 
 | value | behaviour | measured (2x192k, cold prompt) |
 |---|---|---|
-| `mmap` (default) | pages stay in page cache: reclaimable and counted in `MemAvailable` | `MemAvailable` 24–25 GiB, `Mlocked` ~0, parking works (`parked 4 … bytes=1056414032`); prefill 8k/32k/100k **2.0/2.5/3.0 kt/s**; decode **220/210/224 t/s** |
-| `ram` | engine policy: mlock the whole 20.3 GiB table | fastest prefill/decode (**4.1–4.3/4.2/3.7 kt/s**, **235/235/231 t/s**) but only 4–6 GiB available, parking blocked |
+| `auto` (launcher default) | no flag: the engine's residency policy decides (`ram` when RAM looks plentiful) | the pre-2026-12-15 behaviour |
+| `mmap` (what this install sets) | pages stay in page cache: reclaimable and counted in `MemAvailable` | `MemAvailable` 24–25 GiB, `Mlocked` ~0, parking works (`parked 4 … bytes=1056414032`); prefill 8k/32k/100k **2.0/2.5/3.0 kt/s**; decode **220/210/224 t/s** |
+| `ram` | mlock the whole 20.3 GiB table | fastest prefill/decode (**4.1–4.3/4.2/3.7 kt/s**, **235/235/231 t/s**) but only 4–6 GiB available, parking blocked |
 | `direct` | no cache; 4 KiB reads straight from disk | worst of both: prefill 1.1/2.0 kt/s, decode 181/196 t/s; the engine itself warns (`6,700 rows/s, about 27 MB/s`) and recommends ram or mmap |
-| `auto` | no flag: the engine's residency policy decides | the pre-2026-12-15 behaviour |
 
 Method: one unique prompt per run (`cache_n=0`, `temperature=0`), prefill/decode
 read from the engine's `timings`. The PLE file lives on NTFS/fuseblk; on

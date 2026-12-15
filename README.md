@@ -149,7 +149,7 @@ the short-prompt figure: IQ4_XS 2×128K decodes ~84 t/s after a 120K prefill.
 
 `MODEL_ROUTER_INFERENCE_ENGINE` picks the engine for the whole process:
 `llama.cpp` (default) or `strata` (the optional MoE engine,
-`ghcr.io/niko1221/strata:0.2.29-cuda13`). The flag never changes a model id:
+`ghcr.io/niko1221/strata:0.2.31-cuda13`). The flag never changes a model id:
 the catalog keeps `<family>:<variant>:<tier>` and `opencode.jsonc` is untouched.
 An invalid value warns and stays on `llama.cpp`.
 
@@ -258,6 +258,12 @@ next boot. The service unit uses `KillMode=mixed` and `TimeoutStopSec=900`:
 systemd's SIGTERM reaches only the router, which saves first and then asks
 Docker to stop the backend (a control-group signal would kill llama-server
 mid-save and truncate the dump).
+
+Each engine runs under a fixed container name — `model-router-llama.cpp`,
+`model-router-prism` or `model-router-strata` — so `docker ps`, `docker logs`
+and the operator scripts address the same container across boots. The launcher
+removes a container still holding its name from a crashed boot before starting
+(one backend per engine at a time).
 
 A router process that only adopted an already-running backend (for example a
 second instance started for debugging) does **not** stop that backend when it

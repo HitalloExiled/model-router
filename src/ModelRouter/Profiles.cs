@@ -67,7 +67,7 @@ public static class Profiles
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by
     // tag because the image is the engine build itself; rollback is the same
     // tag field on MODEL_ROUTER_STRATA_IMAGE.
-    public const string DefaultStrataImage = "ghcr.io/niko1221/strata:0.2.29-cuda13";
+    public const string DefaultStrataImage = "ghcr.io/niko1221/strata:0.2.31-cuda13";
 
     // The model id's family alias, or null when the id is not catalogued.
     public static string? Family(string? profile) =>

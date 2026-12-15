@@ -1,7 +1,7 @@
 # strata
 
 `serve.sh` launcher for the optional **Strata** engine
-(`ghcr.io/niko1221/strata:0.2.29-cuda13`) on the RTX 4090. It is selected by
+(`ghcr.io/niko1221/strata:0.2.31-cuda13`) on the RTX 4090. It is selected by
 `MODEL_ROUTER_INFERENCE_ENGINE=strata`; the default stays `llama.cpp`. The
 model ids do not change: a tier is still `<family>:<variant>:<tier>` and
 `opencode.jsonc` is untouched.
@@ -207,4 +207,4 @@ Overrides, no code change: `MODEL_ROUTER_STRATA_CACHE_MIB`,
 Set `MODEL_ROUTER_INFERENCE_ENGINE=llama.cpp` (or unset it) and restart the
 router. Nothing on disk changes except `<data>/strata`, which can be deleted
 when the engine is not used; the image itself is
-`docker image rm ghcr.io/niko1221/strata:0.2.29-cuda13`.
+`docker image rm ghcr.io/niko1221/strata:0.2.31-cuda13`.

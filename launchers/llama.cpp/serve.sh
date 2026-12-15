@@ -497,18 +497,31 @@ if (( ${#passthrough[@]} )); then
   args+=("${passthrough[@]}")
 fi
 
+# One fixed container name per engine: `docker ps`, the operator scripts and
+# the router's logs address the same container across boots.
+container_name="model-router-llama.cpp"
+
 if [[ "$dry_run" == "1" ]]; then
-  printf 'docker run --gpus all --rm -p 127.0.0.1:%s:%s -v %s:/models:ro -v %s:/slot-cache %s' \
-    "$port" "$port" "$model_dir" "$slot_dir" "$docker_image"
+  printf 'docker run --gpus all --rm --name %s -p 127.0.0.1:%s:%s -v %s:/models:ro -v %s:/slot-cache %s' \
+    "$container_name" "$port" "$port" "$model_dir" "$slot_dir" "$docker_image"
   printf ' %q' "${args[@]}"
   printf '\n'
   exit 0
+fi
+
+# A container still holding the fixed name was left by a crash or a killed
+# docker client; --rm frees it on a clean exit, so it is not the backend this
+# boot expects and would fail the start with "name is already in use". The
+# router runs one backend at a time, so dropping it is safe.
+if docker container inspect "$container_name" >/dev/null 2>&1; then
+  printf 'removing the leftover container %s\n' "$container_name" >&2
+  docker rm -f "$container_name" >/dev/null 2>&1 || true
 fi
 
 printf 'Starting llama-server %s (%s) at http://%s:%s/v1\n' \
   "$alias_id" "$profile_label" "$host" "$port"
 # Loopback publish: the slot API writes files and must not be reachable from
 # the LAN; the router is local.
-exec docker run --gpus all --rm --init -p "127.0.0.1:$port:$port" \
+exec docker run --gpus all --rm --init --name "$container_name" -p "127.0.0.1:$port:$port" \
   -v "$model_dir:/models:ro" -v "$slot_dir:/slot-cache" \
   "$docker_image" "${args[@]}"

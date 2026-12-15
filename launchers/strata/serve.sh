@@ -58,7 +58,7 @@ export LC_ALL=C LC_NUMERIC=C
 : "${MODEL_ROUTER_STRATA_DATA_DIR:=${MODEL_ROUTER_DATA_DIR:-${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/data}/strata}"
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-docker_image="${MODEL_ROUTER_STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.29-cuda13}"
+docker_image="${MODEL_ROUTER_STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.31-cuda13}"
 # Measured boot settings. prefill=512 keeps the GEMM scratch small enough for a
 # 1x256k slot; 300 MiB is the reserve the engine keeps for itself.
 strata_set="${MODEL_ROUTER_STRATA_SET:-prefill=512 vram-reserve-mib=300}"
@@ -95,7 +95,7 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>]
   --list         list variants/files for the selected family and exit 0
 
 Env:
-  MODEL_ROUTER_STRATA_IMAGE   image ref (default: ghcr.io/niko1221/strata:0.2.29-cuda13)
+  MODEL_ROUTER_STRATA_IMAGE   image ref (default: ghcr.io/niko1221/strata:0.2.31-cuda13)
   MODEL_ROUTER_STRATA_DATA_DIR  Strata data root (default:
                  \$MODEL_ROUTER_DATA_DIR/strata, falling back to
                  \$MODEL_ROUTER_DIR/data/strata). The API key persists in
@@ -456,12 +456,16 @@ PY
   fi
 fi
 
+# One fixed container name per engine: `docker ps`, the operator scripts and
+# the router's logs address the same container across boots.
+container_name="model-router-strata"
+
 if [[ "$boot_mode" == "fast" ]]; then
   # Same mounts, labels and API key; the entrypoint is replaced so the image
   # does not run `strata launch`. The key travels in the environment, never
   # on the command line.
   docker_args=(
-    run --rm --init --gpus all
+    run --rm --init --gpus all --name "$container_name"
     --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
     --memory "${mem_gib}g" --memory-swap "${mem_swap_gib}g"
     --cidfile "$cid_file"
@@ -483,7 +487,7 @@ if [[ "$boot_mode" == "fast" ]]; then
   )
 else
   docker_args=(
-    run --rm --init --gpus all
+    run --rm --init --gpus all --name "$container_name"
     --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
     --memory "${mem_gib}g" --memory-swap "${mem_swap_gib}g"
     --cidfile "$cid_file"
@@ -508,6 +512,15 @@ fi
 if [[ "$dry_run" == "1" ]]; then
   printf 'docker'; printf ' %q' "${docker_args[@]}"; printf '\n'
   exit 0
+fi
+
+# A container still holding the fixed name was left by a crash or a killed
+# docker client; --rm frees it on a clean exit, so it is not the backend this
+# boot expects and would fail the start with "name is already in use". The
+# router runs one backend at a time, so dropping it is safe.
+if docker container inspect "$container_name" >/dev/null 2>&1; then
+  printf 'removing the leftover container %s\n' "$container_name" >&2
+  docker rm -f "$container_name" >/dev/null 2>&1 || true
 fi
 
 # Remember the image this config boots with (see the sidecar guard above).

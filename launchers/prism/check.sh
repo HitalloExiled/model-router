@@ -48,6 +48,8 @@ if command -v docker >/dev/null 2>&1 && \
   MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve.sh" --profile bonsai-2.5:PTQ1_0-mtp:4x128k --estimate | grep -qE '~[0-9]+ MiB'
   MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+    "$root/serve.sh" --profile bonsai-2.5:PTQ1_0-mtp:4x128k --dry-run | grep -q -- '--name model-router-prism'
+  MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve.sh" --profile bonsai-2.5:PTQ1_0-mtp:4x128k --dry-run | grep -q -- '--alias bonsai-2.5:PTQ1_0-mtp:4x128k'
   MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
     "$root/serve.sh" --profile bonsai-2.5:PTQ1_0-mtp:4x128k --dry-run | grep -q -- '--parallel 4'

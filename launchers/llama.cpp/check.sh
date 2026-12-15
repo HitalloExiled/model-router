@@ -100,6 +100,7 @@ if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2
   run4 --profile qwen4:UD-IQ4_XS:2x128k --estimate | grep -qE '~[0-9]+ MiB'
   run4 --profile qwen4:UD-IQ4_XS:2x128k --dry-run | grep -q -- '--alias qwen4:UD-IQ4_XS:2x128k'
   out="$(run4 --profile qwen4:UD-IQ4_XS:2x128k --dry-run)"
+  grep -q -- '--name model-router-llama.cpp' <<<"$out"
   grep -q -- '--parallel 2' <<<"$out"
   grep -q -- '-ncmoe 16' <<<"$out"
   grep -q -- '--moe-cache-mib 2560' <<<"$out"

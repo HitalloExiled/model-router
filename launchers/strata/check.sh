@@ -23,6 +23,12 @@ case "$1" in
     for a in "$@"; do last="$a"; done
     case " $* " in *" -f "*) printf '%s\n' "${STUB_IMAGE_ID:-$last}" ;; esac
     exit 0 ;;
+  container)
+    # 1 = no container with that name (the real docker's answer when absent).
+    exit "${STUB_CONTAINER_EXISTS:-1}" ;;
+  rm)
+    [[ -n "${STUB_RM_LOG:-}" ]] && printf '%s\n' "$*" >> "$STUB_RM_LOG"
+    exit 0 ;;
   run)
     [[ -n "${STUB_RUN_TEXT:-}" ]] && printf '%s\n' "$STUB_RUN_TEXT"
     exit "${STUB_RUN_EXIT:-0}" ;;
@@ -109,12 +115,13 @@ grep -q -- '--memory-swap 42g' <<<"$out"
 grep -q -- '--cidfile ' <<<"$out"
 grep -q -- 'HF_HUB_OFFLINE=1' <<<"$out"
 grep -q -- '--label model-router.engine=strata' <<<"$out"
+grep -q -- '--name model-router-strata' <<<"$out"
 grep -q -- '--label model-router.profile=qwen4:UD-IQ3_XXS:1x256k' <<<"$out"
 grep -q -- '--label model-router.mmproj=off' <<<"$out"
 grep -q -- ':/model:ro' <<<"$out"
 grep -q -- ':/src:ro' <<<"$out"
 grep -q -- ':/data:z' <<<"$out"
-grep -q -- 'ghcr.io/niko1221/strata:0.2.29-cuda13' <<<"$out"
+grep -q -- 'ghcr.io/niko1221/strata:0.2.31-cuda13' <<<"$out"
 ! grep -qE 'curl|wget|hf download|huggingface-cli' <<<"$out"
 
 out="$(run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run)"
@@ -177,9 +184,16 @@ grep -q -- 'model-router.boot=entrypoint' <<<"$out"
 STUB_RUN_TEXT='not ready yet' \
   run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check >/dev/null
 [[ ! -e "$sidecar" ]]
+# A leftover container holding the fixed name (crash, killed docker client) is
+# dropped before the start: `docker run --name` would otherwise fail with "name
+# is already in use".
+rmlog="$tmp/rm.log"
+STUB_CONTAINER_EXISTS=0 STUB_RM_LOG="$rmlog" STUB_RUN_TEXT='not ready yet' \
+  run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check >/dev/null 2>&1
+grep -qx 'rm -f model-router-strata' "$rmlog"
 STUB_RUN_TEXT='Serving on port 18093. Watch it: x' \
   run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check >/dev/null
-grep -qx 'ghcr.io/niko1221/strata:0.2.29-cuda13' "$sidecar"
+grep -qx 'ghcr.io/niko1221/strata:0.2.31-cuda13' "$sidecar"
 
 out="$(run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check --dry-run)"
 grep -q -- '-m serve.server --engine strata' <<<"$out"

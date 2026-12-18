@@ -167,6 +167,11 @@ public sealed class BackendManager : IAsyncDisposable
     private int _active;
     private HttpClient? _http;
     private HttpClient? _slotHttp;
+    private readonly ModelFight _fight;
+
+    public BackendManager(ModelFight fight) => _fight = fight;
+
+    public ModelFight Fight => _fight;
 
     public string? Profile => _profile;
     public bool ProfileMmproj => _profileMmproj;
@@ -605,48 +610,72 @@ public sealed class BackendManager : IAsyncDisposable
         if (same && existing)
             return BeginStatus.Ok;
 
-        if (existing || _profile is not null)
+        // A real profile change is what model fighting tracks; a same-profile
+        // mmproj upgrade is out of scope. The monitor records evidence only
+        // (counters, last swap, thrash): admission was decided by the relay's
+        // TryStart, which rejects a concurrent request for another profile.
+        bool trackSwap = name is not null && name != profile;
+        DateTime swapStart = DateTime.UtcNow;
+        double waitedSec = 0;
+        bool drained = false;
+        if (trackSwap)
+            _fight.SwapStarting(name, profile, Volatile.Read(ref _active), swapStart);
+        try
         {
-            if (!await Drain.WaitAsync(() => Volatile.Read(ref _active),
-                    TimeSpan.FromSeconds(DrainTimeoutSec), TimeSpan.FromMilliseconds(250), Log))
-                return BeginStatus.Busy;
-            bool saveSlots = Routing.SaveSlotsOnSwap(name, curMmproj, profile, wantMmproj);
-            if (!saveSlots)
-                Log("swap drops the slot dump: text->vision changes the slot key");
-            await DoStopBackendAsync(saveSlots);
-        }
+            if (existing || _profile is not null)
+            {
+                if (!await Drain.WaitAsync(() => Volatile.Read(ref _active),
+                        TimeSpan.FromSeconds(DrainTimeoutSec), TimeSpan.FromMilliseconds(250), Log))
+                {
+                    waitedSec = (DateTime.UtcNow - swapStart).TotalSeconds;
+                    _fight.Busy();
+                    return BeginStatus.Busy;
+                }
+                waitedSec = (DateTime.UtcNow - swapStart).TotalSeconds;
+                drained = true;
+                bool saveSlots = Routing.SaveSlotsOnSwap(name, curMmproj, profile, wantMmproj);
+                if (!saveSlots)
+                    Log("swap drops the slot dump: text->vision changes the slot key");
+                await DoStopBackendAsync(saveSlots);
+            }
 
-        // Wait for the port to actually free (teardown races). If it never
-        // frees, do NOT start a second container: health would answer from the
-        // old backend and the router would label it with the wrong profile.
-        var t0 = DateTime.UtcNow;
-        while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(120))
-        {
+            // Wait for the port to actually free (teardown races). If it never
+            // frees, do NOT start a second container: health would answer from the
+            // old backend and the router would label it with the wrong profile.
+            var t0 = DateTime.UtcNow;
+            while (DateTime.UtcNow - t0 < TimeSpan.FromSeconds(120))
+            {
+                if (await IsBackendHealthyAsync(desired))
+                    await Task.Delay(2000);
+                else
+                    break;
+            }
             if (await IsBackendHealthyAsync(desired))
-                await Task.Delay(2000);
-            else
-                break;
+            {
+                Log($"backend port still in use after 120s; refusing to start {profile}");
+                return BeginStatus.Failed;
+            }
+            // A swap that drops the old backend still must not boot the new one into
+            // a host that is already under the floor: the boot itself is the largest
+            // allocation in the system.
+            MemoryGuard.Sample();
+            if (MemoryGuard.BelowFloor)
+            {
+                Log($"refusing to boot {profile}: mem available {MemoryGuard.AvailableMib} MiB "
+                    + $"< floor {MemoryGuard.FloorMib} MiB");
+                return BeginStatus.LowMemory;
+            }
+            bool startMmproj = Routing.StartMmproj(curMmproj, name, profile, wantMmproj);
+            if (startMmproj != wantMmproj)
+                Log($"keeping mmproj across the tier change (request wanted {wantMmproj})");
+            return await DoStartBackendAsync(profile, startMmproj, plan, desired)
+                ? BeginStatus.Ok : BeginStatus.Failed;
         }
-        if (await IsBackendHealthyAsync(desired))
+        finally
         {
-            Log($"backend port still in use after 120s; refusing to start {profile}");
-            return BeginStatus.Failed;
+            if (trackSwap)
+                _fight.SwapFinished(name, profile, drained, waitedSec, DateTime.UtcNow);
         }
-        // A swap that drops the old backend still must not boot the new one into
-        // a host that is already under the floor: the boot itself is the largest
-        // allocation in the system.
-        MemoryGuard.Sample();
-        if (MemoryGuard.BelowFloor)
-        {
-            Log($"refusing to boot {profile}: mem available {MemoryGuard.AvailableMib} MiB "
-                + $"< floor {MemoryGuard.FloorMib} MiB");
-            return BeginStatus.LowMemory;
-        }
-        bool startMmproj = Routing.StartMmproj(curMmproj, name, profile, wantMmproj);
-        if (startMmproj != wantMmproj)
-            Log($"keeping mmproj across the tier change (request wanted {wantMmproj})");
-        return await DoStartBackendAsync(profile, startMmproj, plan, desired)
-            ? BeginStatus.Ok : BeginStatus.Failed;
     }
 
     // ---- relay-facing API (takes/releases the lock itself) ----

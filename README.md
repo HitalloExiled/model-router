@@ -378,6 +378,47 @@ in-flight `active` count, `last_used`, `backend_since`, and the cache footprint
 (`slot_dir`, `slot_files`, `slot_bytes`); the per-boot restore line is also
 appended to `<root>/data/logs/slot-restore.log`.
 
+### Model fighting detection (fail-fast 503)
+
+The router serves one backend at a time, so two sessions asking for different
+models at the same time would otherwise wait for the in-flight stream to
+drain, swap the backend (stop + boot + re-prefill) and only then serve the
+second request. The router calls that **model fighting**: at least two requests
+in flight (from the relay entry to its `finally`) with different profiles.
+
+The newcomer is rejected immediately instead of waiting: **HTTP 503**,
+`Retry-After: 30` and `{"error": "model fighting: ...; retry shortly"}`, the
+same shape as the memory-floor refusal. The resident backend is untouched — no
+drain, no slot save, no stop/boot — and the request already streaming is never
+interrupted. Consequences:
+
+- two requests for the same profile still run in parallel (the backend has slots);
+- a profile change with nothing in flight is a normal swap and is allowed;
+- a session that was idle and comes back while another profile is in flight
+  gets the 503 (accepted behaviour) and should retry after `Retry-After`.
+
+Detection is on by default and exposed by `/health` under `model_fight`:
+`fighting`/`reason` (`overlap` for a recent reject, `thrash` for repeated
+swaps), `in_flight` (rid, session, profile, age), `conflicts_total`,
+`rejects_total`, `swaps_total`, `blocking_swaps_total`, `busy_total` (and the
+last hour), `last_reject`, `last_swap` and `thrash`. Session ids come from
+`x-opencode-session`, `x-opencode-session-id`, `x-session-id` or
+`x-session-affinity` when present; the request log also carries `sid=`.
+
+Journal lines are debounced per episode (one reject line per fight, plus
+blocking swaps and the thrash threshold):
+
+```
+journalctl --user -u model-router.net.service | grep '\[model-fight\]'
+```
+
+Knobs: `MODEL_ROUTER_FIGHT=0` disables detection and the 503;
+`MODEL_ROUTER_FIGHT_EPISODE_SEC` (default 120, how long an overlap keeps
+`fighting=true` and the log debounce), `MODEL_ROUTER_FIGHT_SWAP_WINDOW`
+(default 600) and `MODEL_ROUTER_FIGHT_SWAP_THRESHOLD` (default 3 swaps between
+the same pair). Counters are per process and reset on restart; the response
+does not queue or pin, it only rejects.
+
 Stop the backend through the router, never with a bare `docker stop`:
 
 ```

@@ -28,6 +28,7 @@ public static class HealthEndpoint
             ["engine_fallback"] = backend.EngineFallback,
             ["busy"] = backend.Busy,
             ["active"] = backend.Active,
+            ["model_fight"] = Fight(backend.Fight, DateTime.UtcNow),
             ["last_used"] = Iso(backend.LastUsedUtc),
             ["backend_since"] = Iso(backend.BackendSince),
             ["slots_restored"] = backend.SlotsRestored,
@@ -53,6 +54,63 @@ public static class HealthEndpoint
         };
         ctx.Response.ContentType = "application/json";
         await ctx.Response.WriteAsync(obj.ToJsonString());
+    }
+
+    private static JsonObject Fight(ModelFight fight, DateTime now)
+    {
+        var snap = fight.GetSnapshot(now);
+        var inFlight = new JsonArray();
+        foreach (var f in snap.InFlight)
+            inFlight.Add((JsonNode)new JsonObject
+            {
+                ["rid"] = f.Rid,
+                ["session"] = f.Session,
+                ["profile"] = f.Profile,
+                ["age_s"] = f.AgeSec,
+            });
+        return new JsonObject
+        {
+            ["enabled"] = snap.Enabled,
+            ["fighting"] = snap.Fighting,
+            ["reason"] = snap.Reason,
+            ["in_flight"] = inFlight,
+            ["conflicts_total"] = snap.ConflictsTotal,
+            ["conflicts_1h"] = snap.ConflictsLastHour,
+            ["rejects_total"] = snap.RejectsTotal,
+            ["rejects_1h"] = snap.RejectsLastHour,
+            ["swaps_total"] = snap.SwapsTotal,
+            ["swaps_1h"] = snap.SwapsLastHour,
+            ["blocking_swaps_total"] = snap.BlockingSwapsTotal,
+            ["busy_total"] = snap.BusyTotal,
+            ["last_reject"] = snap.LastReject is { } reject ? new JsonObject
+            {
+                ["at"] = Iso(reject.At),
+                ["rid"] = reject.Rid,
+                ["session"] = reject.Session,
+                ["profile"] = reject.Profile,
+                ["resident"] = reject.Resident,
+                ["resident_session"] = reject.ResidentSession,
+                ["resident_rid"] = reject.ResidentRid,
+            } : null,
+            ["last_swap"] = snap.LastSwap is { } swap ? new JsonObject
+            {
+                ["at"] = Iso(swap.At),
+                ["from"] = swap.From,
+                ["to"] = swap.To,
+                ["kind"] = swap.Kind,
+                ["active"] = swap.Active,
+                ["waited_s"] = swap.WaitedSec,
+                ["drained"] = swap.Drained,
+            } : null,
+            ["thrash"] = new JsonObject
+            {
+                ["active"] = snap.Thrash.Active,
+                ["a"] = snap.Thrash.A,
+                ["b"] = snap.Thrash.B,
+                ["swaps"] = snap.Thrash.Swaps,
+                ["window_s"] = snap.Thrash.WindowSec,
+            },
+        };
     }
 
     private static string? Iso(DateTime? value)

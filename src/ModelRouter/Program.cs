@@ -7,6 +7,7 @@ using ModelRouter.Relay;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.Services.AddSingleton<ModelFight>();
 builder.Services.AddSingleton<BackendManager>();
 builder.Services.AddSingleton(_ => new HttpClient
 {

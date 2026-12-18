@@ -17,13 +17,25 @@ public sealed class RelayService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    // OpenCode stamps every request with the same opaque session id under all
+    // of these names; any client that provides one is identified. Without one
+    // the rid in the log is enough to tell the requests apart.
+    private static readonly string[] SessionHeaders =
+    {
+        "x-opencode-session", "x-opencode-session-id", "x-session-id", "x-session-affinity",
+    };
+
+    private const int SessionMaxLength = 64;
+
     private readonly BackendManager _backend;
     private readonly UpstreamForwarder _forwarder;
+    private readonly ModelFight _fight;
 
-    public RelayService(BackendManager backend, UpstreamForwarder forwarder)
+    public RelayService(BackendManager backend, UpstreamForwarder forwarder, ModelFight fight)
     {
         _backend = backend;
         _forwarder = forwarder;
+        _fight = fight;
     }
 
     public async Task RelayAsync(HttpContext ctx, string method, string path,
@@ -31,6 +43,7 @@ public sealed class RelayService
     {
         long rid = Interlocked.Increment(ref _seq);
         var clock = Stopwatch.StartNew();
+        string? session = ClientSession(ctx);
         JsonObject? decoded = null;
         if (retryable && body is { Length: > 0 })
         {
@@ -47,73 +60,113 @@ public sealed class RelayService
                 + $"bytes={body.Length} msgs={msgs} est={(int)(body.Length / 3.5)} "
                 + $"profile={profile ?? "-"} "
                 + $"engine={(profile is null ? _backend.Engine : Engines.Plan(profile).Effective)} "
-                + $"model={model}"
+                + $"model={model} sid={session ?? "-"}"
                 + (effort is null ? "" : $" {effort}"));
         }
-        var begin = await _backend.BeginAsync(profile, wantMmproj);
-        if (begin != BeginStatus.Ok)
+
+        // Model fighting: another request in flight with a different profile
+        // would pay a drain + swap while this one streams. Fail fast with the
+        // same shape as the memory floor, without touching the backend.
+        var start = _fight.TryStart(rid, session, profile, DateTime.UtcNow);
+        if (!start.Started)
         {
-            string pj = profile is null ? "null" : $"\"{profile}\"";
-            // Busy (drain timeout) and LowMemory (host under the floor) are
-            // transient: 503 + Retry-After. A failed boot is a 502.
-            int code = begin is BeginStatus.Busy or BeginStatus.LowMemory ? 503 : 502;
-            ctx.Response.StatusCode = code;
-            if (begin is BeginStatus.Busy or BeginStatus.LowMemory)
-                ctx.Response.Headers.RetryAfter = "30";
+            ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            ctx.Response.Headers.RetryAfter = "30";
             ctx.Response.ContentType = "application/json";
-            string error = begin switch
+            var error = new JsonObject
             {
-                BeginStatus.Busy =>
-                    "{\"error\": \"backend busy: the running tier is still serving\"}",
-                BeginStatus.LowMemory =>
-                    "{\"error\": \"host memory is below the floor: the backend was unloaded; retry shortly\"}",
-                _ => $"{{\"error\": \"backend profile {pj} failed to start\"}}",
+                ["error"] = $"model fighting: another session is using "
+                    + $"{start.BlockerProfile}; retry shortly",
             };
-            await ctx.Response.WriteAsync(error);
-            Log($"[req {rid}] done status={code} engine={_backend.Engine} "
+            await ctx.Response.WriteAsync(error.ToJsonString(JsonOptions));
+            Log($"[req {rid}] done status=503 engine={_backend.Engine} "
                 + $"dur={clock.Elapsed.TotalSeconds:F1}s");
             return;
         }
 
-        // Strata owns a single internal model id and its own bearer key. The
-        // public catalog id stays what the client sent; only the upstream body
-        // is rewritten and the key replaces the client Authorization.
-        string? bearer = null;
-        if (_backend.IsStrata)
-        {
-            bearer = _backend.ApiKey;
-            if (decoded is not null && body is not null && profile is not null
-                && Profiles.StrataModelId(profile) is { } internalId)
-            {
-                decoded["model"] = internalId;
-                body = Encoding.UTF8.GetBytes(decoded.ToJsonString(JsonOptions));
-            }
-        }
         try
         {
-            // Gate only chat/messages POST: an arrival may be held while another
-            // slot prefills. Parsing is best effort; a bad body must not fail it.
-            if (decoded is not null && body is not null)
-                await _backend.AdmitPrefillAsync(decoded, body, profile);
-            await _forwarder.ForwardAsync(ctx, method, path, body, retryable, bearer);
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"[relay] {ex}");
+            var begin = await _backend.BeginAsync(profile, wantMmproj);
+            if (begin != BeginStatus.Ok)
+            {
+                string pj = profile is null ? "null" : $"\"{profile}\"";
+                // Busy (drain timeout) and LowMemory (host under the floor) are
+                // transient: 503 + Retry-After. A failed boot is a 502.
+                int code = begin is BeginStatus.Busy or BeginStatus.LowMemory ? 503 : 502;
+                ctx.Response.StatusCode = code;
+                if (begin is BeginStatus.Busy or BeginStatus.LowMemory)
+                    ctx.Response.Headers.RetryAfter = "30";
+                ctx.Response.ContentType = "application/json";
+                string error = begin switch
+                {
+                    BeginStatus.Busy =>
+                        "{\"error\": \"backend busy: the running tier is still serving\"}",
+                    BeginStatus.LowMemory =>
+                        "{\"error\": \"host memory is below the floor: the backend was unloaded; retry shortly\"}",
+                    _ => $"{{\"error\": \"backend profile {pj} failed to start\"}}",
+                };
+                await ctx.Response.WriteAsync(error);
+                Log($"[req {rid}] done status={code} engine={_backend.Engine} "
+                    + $"dur={clock.Elapsed.TotalSeconds:F1}s");
+                return;
+            }
+
+            // Strata owns a single internal model id and its own bearer key. The
+            // public catalog id stays what the client sent; only the upstream body
+            // is rewritten and the key replaces the client Authorization.
+            string? bearer = null;
+            if (_backend.IsStrata)
+            {
+                bearer = _backend.ApiKey;
+                if (decoded is not null && body is not null && profile is not null
+                    && Profiles.StrataModelId(profile) is { } internalId)
+                {
+                    decoded["model"] = internalId;
+                    body = Encoding.UTF8.GetBytes(decoded.ToJsonString(JsonOptions));
+                }
+            }
             try
             {
-                ctx.Response.StatusCode = 502;
-                ctx.Response.ContentType = "application/json";
-                await ctx.Response.WriteAsync("{\"error\": \"backend error\"}");
+                // Gate only chat/messages POST: an arrival may be held while another
+                // slot prefills. Parsing is best effort; a bad body must not fail it.
+                if (decoded is not null && body is not null)
+                    await _backend.AdmitPrefillAsync(decoded, body, profile);
+                await _forwarder.ForwardAsync(ctx, method, path, body, retryable, bearer);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[relay] {ex}");
+                try
+                {
+                    ctx.Response.StatusCode = 502;
+                    ctx.Response.ContentType = "application/json";
+                    await ctx.Response.WriteAsync("{\"error\": \"backend error\"}");
+                }
+                catch { }
+            }
+            finally
+            {
+                await _backend.EndAsync();
+                Log($"[req {rid}] done status={ctx.Response.StatusCode} engine={_backend.Engine} "
+                    + $"dur={clock.Elapsed.TotalSeconds:F1}s");
+            }
         }
         finally
         {
-            await _backend.EndAsync();
-            Log($"[req {rid}] done status={ctx.Response.StatusCode} engine={_backend.Engine} "
-                + $"dur={clock.Elapsed.TotalSeconds:F1}s");
+            _fight.Finish(rid);
         }
+    }
+
+    private static string? ClientSession(HttpContext ctx)
+    {
+        foreach (string name in SessionHeaders)
+        {
+            string? value = ctx.Request.Headers[name].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            value = value.Trim();
+            return value.Length <= SessionMaxLength ? value : value[..SessionMaxLength];
+        }
+        return null;
     }
 
     private static void Log(string msg)

@@ -22,7 +22,7 @@
 #            2x128k 4x64k 1x64k-vision. MTP draft file + n=3 on 1x64k/1x200k.
 #   qwen4:  UD-IQ4_XS:2x128k (default; -ncmoe 16, moe-cache 2560 MiB),
 #            UD-IQ3_XXS:{1x128k,1x200k,1x256k},
-#            GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,3x128k,4x128k}.
+#            GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,2x256k,3x128k,4x128k}.
 #            Engram shard stays in host RAM; MTP head is embedded.
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM.
@@ -124,8 +124,8 @@ normalize_profile() {
       case "$v:$t" in
         UD-IQ4_XS:2x128k|UD-IQ3_XXS:1x128k|UD-IQ3_XXS:1x200k|UD-IQ3_XXS:1x256k|\
         GSQ-RCO-IQ3_XXS:1x256k|GSQ-RCO-IQ3_XXS:1x384k|GSQ-RCO-IQ3_XXS:1x512k|\
-        GSQ-RCO-IQ3_XXS:2x128k|GSQ-RCO-IQ3_XXS:2x192k|GSQ-RCO-IQ3_XXS:3x128k|\
-        GSQ-RCO-IQ3_XXS:4x128k) ;;
+        GSQ-RCO-IQ3_XXS:2x128k|GSQ-RCO-IQ3_XXS:2x192k|GSQ-RCO-IQ3_XXS:2x256k|\
+        GSQ-RCO-IQ3_XXS:3x128k|GSQ-RCO-IQ3_XXS:4x128k) ;;
         *) printf "error: unknown qwen4 variant:tier '%s:%s'\n" "$v" "$t" >&2; exit 1 ;;
       esac ;;
     *) printf "error: family '%s' is not served by llama.cpp (want qwen3.8 | qwen4)\n" "$f" >&2; exit 1 ;;
@@ -254,6 +254,7 @@ case "$family" in
           1x512k) ctx=524288; default_slots=1 ;;
           2x128k) ctx=262144; default_slots=2 ;;
           2x192k) ctx=393216; default_slots=2 ;;
+          2x256k) ctx=524288; default_slots=2 ;;
           3x128k) ctx=393216; default_slots=3 ;;
           4x128k) ctx=524288; default_slots=4 ;;
         esac

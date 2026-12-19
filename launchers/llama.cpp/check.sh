@@ -32,7 +32,7 @@ k38="$(slot_key --profile qwen3.8:IQ3_S-gsq-rco:1x96k --slot-key)"
 k4="$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --slot-key)"
 [[ "$k4" =~ ^qwen4-[0-9a-f]{10}$ ]]
 [[ "$k4" == "$(slot_key --profile qwen4:UD-IQ4_XS:2x128k --slot-key)" ]]
-for tier in 1x256k 1x384k 1x512k 2x128k 2x192k 3x128k 4x128k; do
+for tier in 1x256k 1x384k 1x512k 2x128k 2x192k 2x256k 3x128k 4x128k; do
   [[ "$(slot_key --profile "qwen4:GSQ-RCO-IQ3_XXS:$tier" --slot-key)" =~ ^qwen4-[0-9a-f]{10}$ ]]
 done
 ! slot_key --profile iq4xs-2x128k --slot-key >/dev/null 2>&1
@@ -50,6 +50,9 @@ done
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x128k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:3x128k --slot-key)" ]]
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x384k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:3x128k --slot-key)" ]]
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x512k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:4x128k --slot-key)" ]]
+# The 2x256k split holds the same 524,288 total KV as 1x512k/4x128k.
+[[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x256k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x512k --slot-key)" ]]
+[[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x256k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:4x128k --slot-key)" ]]
 
 # ---- image pin (parsed from the script; a tag lookup would not prove the
 # exact build is present locally). ----
@@ -118,7 +121,8 @@ if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2
   # Every GSQ tier is the same shard: ctx is the TOTAL pool and --parallel is
   # the slot count of the tier (2x192k = 393216/2, 3x128k = 393216/3).
   for spec in 1x256k:262144:1 1x384k:393216:1 1x512k:524288:1 \
-              2x128k:262144:2 2x192k:393216:2 3x128k:393216:3 4x128k:524288:4; do
+              2x128k:262144:2 2x192k:393216:2 2x256k:524288:2 \
+              3x128k:393216:3 4x128k:524288:4; do
     tier="${spec%%:*}"; rest="${spec#*:}"
     want_ctx="${rest%%:*}"; want_par="${rest##*:}"
     out="$(run4 --profile "qwen4:GSQ-RCO-IQ3_XXS:$tier" --dry-run)"

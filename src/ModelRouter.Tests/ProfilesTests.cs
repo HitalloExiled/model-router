@@ -44,9 +44,9 @@ public partial class ProfilesTests
             Assert.True(Profiles.Qwen4Files.ContainsKey(p), $"no file for {p}");
     }
 
-    [Fact] public void CatalogHas31ThreeSegmentIds()
+    [Fact] public void CatalogHas32ThreeSegmentIds()
     {
-        Assert.Equal(31, Profiles.ProfilesSet.Count);
+        Assert.Equal(32, Profiles.ProfilesSet.Count);
         foreach (var id in Profiles.ProfilesSet)
         {
             var parts = id.Split(':');
@@ -76,7 +76,7 @@ public partial class ProfilesTests
     {
         Assert.Equal(8, Profiles.Qwen38All.Count);
         Assert.Equal(12, Profiles.BonsaiAll.Count);
-        Assert.Equal(11, Profiles.Qwen4All.Count);
+        Assert.Equal(12, Profiles.Qwen4All.Count);
         Assert.Equal("qwen3.8", Profiles.Family("qwen3.8:IQ3_S-gsq-rco:1x96k"));
         Assert.Equal("bonsai-2.5", Profiles.Family("bonsai-2.5:PTQ1_0-mtp:4x128k"));
         Assert.Equal("qwen4", Profiles.Family("qwen4:UD-IQ4_XS:2x128k"));
@@ -100,7 +100,7 @@ public partial class ProfilesTests
 
     [Fact] public void Qwen4FamilyWindowAndSlotKey()
     {
-        Assert.Equal(11, Profiles.Qwen4All.Count);
+        Assert.Equal(12, Profiles.Qwen4All.Count);
         // Windows are per slot: 2x128K advertises 128K to each client, while
         // the launcher receives the total pool (2x192K = 393216 / 2).
         Assert.Equal(131072, Profiles.Windows["qwen4:UD-IQ4_XS:2x128k"]);
@@ -112,6 +112,7 @@ public partial class ProfilesTests
         Assert.Equal(524288, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:1x512k"]);
         Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:2x128k"]);
         Assert.Equal(196608, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:2x192k"]);
+        Assert.Equal(262144, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:2x256k"]);
         Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:3x128k"]);
         Assert.Equal(131072, Profiles.Windows["qwen4:GSQ-RCO-IQ3_XXS:4x128k"]);
         Assert.Equal(2, Profiles.Slots["qwen4:UD-IQ4_XS:2x128k"]);
@@ -123,12 +124,17 @@ public partial class ProfilesTests
         Assert.Equal(1, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:1x512k"]);
         Assert.Equal(2, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:2x128k"]);
         Assert.Equal(2, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:2x192k"]);
+        Assert.Equal(2, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:2x256k"]);
         Assert.Equal(3, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:3x128k"]);
         Assert.Equal(4, Profiles.Slots["qwen4:GSQ-RCO-IQ3_XXS:4x128k"]);
         // 3x128k and 1x384k hold the same total KV in a different split, so the
         // geometry (and the slot key) must differ.
         Assert.NotEqual(Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:3x128k", false),
                         Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:1x384k", false));
+        Assert.NotEqual(Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:2x256k", false),
+                        Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:1x512k", false));
+        Assert.NotEqual(Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:2x256k", false),
+                        Profiles.SlotKey("qwen4:GSQ-RCO-IQ3_XXS:4x128k", false));
         Assert.StartsWith("fallback-qwen4-", Profiles.SlotKey("qwen4:UD-IQ4_XS:2x128k", false));
     }
 

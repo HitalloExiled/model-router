@@ -63,9 +63,10 @@ public static class ModelCatalog
             weights, window, slots, speed, "q4_0", "draft-mtp:nmax=1",
             false, false, ncmoe, cache, "llama.cpp");
 
-    // The 31 routed models. Every measured qwen4 GSQ geometry that boots is
+    // The 32 routed models. Every measured qwen4 GSQ geometry that boots is
     // exposed: 5x128k and 4x160k need 655,360 KV tokens and fail to allocate
-    // compute buffers at load, so they stay out of the catalog.
+    // compute buffers at load, so they stay out of the catalog. The ceiling is
+    // 524,288 total KV tokens (1x512k, 2x256k and 4x128k).
     public static readonly IReadOnlyList<ModelSpec> All =
     [
         // qwen3.8 — IQ3_S-gsq-rco
@@ -117,6 +118,8 @@ public static class ModelCatalog
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 131072, 2, 110),
         Q4("GSQ-RCO-IQ3_XXS", "2x192k",
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 196608, 2, 88),
+        Q4("GSQ-RCO-IQ3_XXS", "2x256k",
+            "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 262144, 2, 132),
         Q4("GSQ-RCO-IQ3_XXS", "3x128k",
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 131072, 3, 122),
         Q4("GSQ-RCO-IQ3_XXS", "4x128k",

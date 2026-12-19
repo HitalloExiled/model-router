@@ -146,6 +146,7 @@ qwen4` downloads once and hardlinks into both, saving ~12 GB.
 | `qwen4:GSQ-RCO-IQ3_XXS:1x512k` (opt-in) | 1 × 524288 | q4_0 | none | 23.3 GiB used / 0.87 GiB free, 51 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:2x128k` (opt-in) | 2 × 131072 | q4_0 | none | 19.2 GiB used / ~4.9 GiB free, 110 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:2x192k` (opt-in) | 2 × 196608 | q4_0 | none | 21.0 GiB used / ~3.1 GiB free, 88 t/s |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x256k` (opt-in) | 2 × 262144 | q4_0 | none | 23.9 GiB used / ~0.26 GiB free, 132 t/s short decode |
 | `qwen4:GSQ-RCO-IQ3_XXS:3x128k` (opt-in) | 3 × 131072 | q4_0 | none | 20.9 GiB used / ~3.1 GiB free, 121.8 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:4x128k` (opt-in) | 4 × 131072 | q4_0 | none | 22.6 GiB used / ~1.4 GiB free, 118 t/s |
 

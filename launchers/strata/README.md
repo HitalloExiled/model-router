@@ -23,7 +23,7 @@ Only the Qwen4 quants boot:
 | model id | Strata result |
 |---|---|
 | `qwen4:UD-IQ3_XXS:*` | boots; 1x128k / 1x200k / 1x256k |
-| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; up to 2x192k measured (384k total, rope-scaling warning) |
+| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV, ~51 s boot); above 262,144 total the engine warns that no rope scaling is active |
 | `qwen4:UD-IQ4_XS:2x128k` | not measured here; same architecture, expected to boot |
 | `qwen3.8:IQ3_S-gsq-rco:*` | **fails fast**: the image does not know this family/variant (exit 4 after mapping) |
 | `bonsai-2.5:PTQ1_0-mtp:*` | **fails fast**: the image does not know this variant (exit 4 after mapping) |
@@ -130,7 +130,8 @@ the FIFO and share the control lines) and the API addresses only slot 0, so
 | tier | prefill | decode | notes |
 |---|---|---|---|
 | `qwen4:UD-IQ3_XXS:1x256k` | 4,479 t/s (110k in 24.6 s) | 202–218 t/s | prefix cache hit on a repeated 110k prompt: 0.17–0.27 s |
-| `qwen4:GSQ-RCO-IQ3_XXS:2x192k` | 3,949 t/s | 259 t/s solo, ~175 t/s with two concurrent requests | 384k total; >256k training context uses experimental rope scaling |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x192k` | 3,949 t/s | 259 t/s solo, ~175 t/s with two concurrent requests | 384k total; no rope scaling is active past the trained 262,144, the engine warns |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x256k` | 313–386 t/s | 169–191 t/s | 512k total (the measured ceiling), 51 s boot; same no-rope-scaling warning, each slot stays at the 256K trained window |
 
 Switch cost after the fast path (2026-12-11): 12–18 s per boot (1x128k 12.1 s,
 1x256k 15.2–18.3 s); a first 2x128k boot was 61.9 s because it still had no

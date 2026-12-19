@@ -258,6 +258,7 @@ the GGUF, so no sidecar is needed.
 | `qwen4:GSQ-RCO-IQ3_XXS:1x512k` (opt-in) | GSQ-RCO IQ3_XXS | 1 × 512K | q4_0 | none | 23.3 GiB used / 0.87 GiB free, 51 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:2x128k` (opt-in) | GSQ-RCO IQ3_XXS | 2 × 128K | q4_0 | none | 19.2 GiB used / ~4.9 GiB free, 110 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:2x192k` (opt-in) | GSQ-RCO IQ3_XXS | 2 × 192K | q4_0 | none | 21.0 GiB used / ~3.1 GiB free, 88 t/s |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x256k` (opt-in) | GSQ-RCO IQ3_XXS | 2 × 256K | q4_0 | none | 23.9 GiB used / ~0.26 GiB free, 132 t/s short decode |
 | `qwen4:GSQ-RCO-IQ3_XXS:3x128k` (opt-in) | GSQ-RCO IQ3_XXS | 3 × 128K | q4_0 | none | 20.9 GiB used / ~3.1 GiB free, 121.8 t/s |
 | `qwen4:GSQ-RCO-IQ3_XXS:4x128k` (opt-in) | GSQ-RCO IQ3_XXS | 4 × 128K | q4_0 | none | 22.6 GiB used / 1.4 GiB free, 118 t/s at 126K |
 
@@ -298,7 +299,7 @@ Measured 2026-12-09 on the RTX 4090 (GPU idle):
 | model | Strata result |
 |---|---|
 | `qwen4:UD-IQ3_XXS:1x256k` | boots (~42 s); chat, tool call and vision (swap to mmproj, ~48 s) verified |
-| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x192k |
+| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV, ~51 s boot) |
 | `qwen3.8:IQ3_S-gsq-rco:*` | rejected fast (image does not know this family/variant) → exit 4 → native, 200 |
 | `bonsai-2.5:PTQ1_0-mtp:*` | rejected fast → exit 4 → native `prism` |
 

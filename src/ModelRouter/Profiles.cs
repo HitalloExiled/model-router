@@ -33,7 +33,7 @@ public static class Profiles
         ModelCatalog.All.Where(s => s.Family == ModelCatalog.Qwen4)
             .ToDictionary(s => s.Id, s => s.WeightsFile, StringComparer.Ordinal);
 
-    // Every routed model (31). LlamaAll is the same set: all families run
+    // Every routed model (32). LlamaAll is the same set: all families run
     // llama.cpp builds and none gets an injected reasoning budget.
     public static readonly IReadOnlyCollection<string> ProfilesSet =
         ModelCatalog.All.Select(s => s.Id).ToArray();

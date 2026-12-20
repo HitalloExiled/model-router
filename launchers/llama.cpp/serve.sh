@@ -4,8 +4,9 @@
 # One script for every family this engine serves. The model is chosen by
 # `<family>:<variant>:<tier>`; nothing model-specific is baked into a file name:
 #
-#   qwen3.8  Qwen3.8-27B GSQ/RCO IQ3_S   (8 tiers)
-#   qwen4    Qwen4-35B-A3B UD/GSQ quants (11 variant:tier pairs)
+#   qwen3.8      Qwen3.8-27B GSQ/RCO IQ3_S   (8 tiers)
+#   qwen4        Qwen4-35B-A3B UD/GSQ quants (12 variant:tier pairs)
+#   muse-glimmer Muse-Glimmer-1.5-30B UD-Q4_K_XL (2 tiers, mmproj on every one)
 #
 # Usage:
 #   serve.sh [--profile <family>:<variant>:<tier>] [--port N] [--host H]
@@ -13,7 +14,8 @@
 #            [--estimate] [--dry-run] [--min-headroom MiB] [--no-vram-check]
 #            [--list] [--help] [--slot-key] [-- <extra llama-server args...>]
 #
-# The tier grammar is `<slots>x<window>k` plus the optional `-vision` suffix.
+# The tier grammar is `<slots>x<window>k` plus the optional `-vision` or
+# `-video` suffix.
 # Only known family/variant/tier pairs are accepted, so a typo can never boot
 # the wrong weights.
 #
@@ -24,6 +26,9 @@
 #            UD-IQ3_XXS:{1x128k,1x200k,1x256k},
 #            GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,2x256k,3x128k,4x128k}.
 #            Engram shard stays in host RAM; MTP head is embedded.
+#   muse-glimmer: UD-Q4_K_XL:{1x256k,1x512k-video}. Dense 30B with the Q4_K_M
+#            mmproj always loaded (image and video). 1x256k drafts with the
+#            dflash2 drafter; 1x512k-video drops it to keep ViT prefill headroom.
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM.
 set -euo pipefail
@@ -39,11 +44,10 @@ root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 # Pinned build. The floating :server-cuda tag moves on every upstream build;
 # bump this ref deliberately and only when the A/B shows a real gain.
-# llama.cpp: b12973 (revision 59b7165), one image for the whole engine (qwen3.8
-# and qwen4). b12464 was the qwen3.8-only pin; b12973 was measured there with
-# no gain, so the engine shares it. b12679 was evaluated on 2026-11-24 and
-# rolled back (no throughput gain, prefill -5.6%). Rollback: server-cuda-b12375.
-llamacpp_image="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
+# llama.cpp: b13537 (revision 3e09b633), one image for the whole engine. It is
+# the first build with muse-glimmer-1.5 in libmtmd; the A/B on 2026-12-20 showed
+# no qwen4/qwen3.8 regression. Rollback: server-cuda-b12973.
+llamacpp_image="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3}"
 
 usage() {
   cat <<USAGE
@@ -53,9 +57,10 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>] [--port N]
        [--list] [--help] [--slot-key] [-- <extra llama-server args...>]
 
   --profile id   '<family>:<variant>:<tier>' (default: qwen4:UD-IQ4_XS:2x128k).
-                 family: qwen3.8 | qwen4; variant is the level-2 directory
-                 verbatim; tier is <slots>x<window>k, optionally -vision.
-  --port N       listen port (default: 18090 qwen3.8, 18092 qwen4)
+                 family: qwen3.8 | qwen4 | muse-glimmer; variant is the level-2
+                 directory verbatim; tier is <slots>x<window>k, optionally
+                 -vision (qwen3.8) or -video (muse-glimmer).
+  --port N       listen port (default: 18090 qwen3.8, 18092 qwen4, 18096 muse)
   --host H       bind host for the log line (container binds 0.0.0.0)
   --context N    override total context tokens
   --parallel N   parallel slots (default: per tier preset)
@@ -73,7 +78,7 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>] [--port N]
   -- <args...>   extra args appended to llama-server
 
 Env:
-  MODEL_ROUTER_LLAMACPP_IMAGE  llama.cpp image, both families (default: b12973 digest)
+  MODEL_ROUTER_LLAMACPP_IMAGE  llama.cpp image, every family (default: b13537 digest)
   MODEL_ROUTER_MODELS_DIR      base model dir (default: \$MODEL_ROUTER_DIR/models;
                                appends <FamilyDir>/<variant>)
   MODEL_ROUTER_SLOT_CACHE_DIR  host dir bound to /slot-cache
@@ -83,6 +88,8 @@ Measured on the RTX 4090. qwen3.8: q4_0/q8_0 KV calibrated; qwen4: IQ4_XS
 2x128K ~21.8 GB used / 2.4 GiB free, 144 t/s short decode; IQ3_XXS 128/200/256K
 ~20.9/21.9/22.5 GB, 187/183/135 t/s; GSQ-RCO 2x128K 19.2 GiB used / 4.8 GiB
 free, 4x128K 22.5 GiB used / ~1.4 GiB free. 5x128K and 4x160K do not load.
+muse-glimmer: 1x256k 20.4 GiB with the drafter (129 t/s), 1x512k-video 21.3 GiB
+without it (48 t/s, room for the ViT prefill). mmproj Q4_K_M is on in both.
 USAGE
 }
 
@@ -99,6 +106,9 @@ vram_check=1
 min_headroom="${MODEL_ROUTER_MIN_HEADROOM_MIB:-512}"
 if [[ "${MODEL_ROUTER_NO_VRAM_CHECK:-0}" == "1" ]]; then vram_check=0; fi
 mtp_n="3"
+# Muse's model card is temp 1.0 / top-p 0.95 / top-k 64; the rest were
+# calibrated at top-k 20.
+top_k=20
 passthrough=()
 
 # Parse `<family>:<variant>:<tier>`, reject anything that is not a known pair.
@@ -128,7 +138,12 @@ normalize_profile() {
         GSQ-RCO-IQ3_XXS:3x128k|GSQ-RCO-IQ3_XXS:4x128k) ;;
         *) printf "error: unknown qwen4 variant:tier '%s:%s'\n" "$v" "$t" >&2; exit 1 ;;
       esac ;;
-    *) printf "error: family '%s' is not served by llama.cpp (want qwen3.8 | qwen4)\n" "$f" >&2; exit 1 ;;
+    muse-glimmer)
+      case "$v:$t" in
+        UD-Q4_K_XL:1x256k|UD-Q4_K_XL:1x512k-video) ;;
+        *) printf "error: unknown muse-glimmer variant:tier '%s:%s'\n" "$v" "$t" >&2; exit 1 ;;
+      esac ;;
+    *) printf "error: family '%s' is not served by llama.cpp (want qwen3.8 | qwen4 | muse-glimmer)\n" "$f" >&2; exit 1 ;;
   esac
   family="$f"; variant="$v"; tier="$t"; alias_id="$f:$v:$t"
 }
@@ -167,6 +182,7 @@ normalize_profile "$profile"
 case "$family" in
   qwen3.8) family_dir="Qwen3.8-27B" ;;
   qwen4) family_dir="Qwen4-35B-A3B" ;;
+  muse-glimmer) family_dir="Muse-Glimmer-1.5-30B" ;;
 esac
 
 if [[ "${list_only:-0}" == "1" ]]; then
@@ -261,6 +277,25 @@ case "$family" in
         profile_label="qwen4 GSQ-RCO IQ3_XXS (3.25 bpw), $tier, q4_0 KV, MTP, all experts on GPU";;
     esac
     spec=(--spec-type draft-mtp --spec-draft-n-max 1);;
+  muse-glimmer)
+    docker_image="$llamacpp_image"
+    mmproj_name="mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+    draft_name="dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+    ncmoe=0; moe_cache_mib=0; expert_mib=0
+    top_k=64
+    [[ -n "$port" ]] || port="${MODEL_ROUTER_MUSE_PORT:-18096}"
+    case "$tier" in
+      1x256k)
+        file_name="Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+        ctx=262144; kv_type="q4_0"; default_slots=1
+        spec=(--spec-type draft-dflash2 --spec-draft-n-max 15)
+        profile_label="muse-glimmer UD-Q4_K_XL, 256K ctx, q4_0 KV, dflash2 n=15, mmproj";;
+      1x512k-video)
+        file_name="Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+        ctx=524288; kv_type="q4_0"; default_slots=1
+        spec=()
+        profile_label="muse-glimmer UD-Q4_K_XL, 512K ctx (video), q4_0 KV, no draft, mmproj";;
+    esac;;
 esac
 
 slots="${parallel_override:-$default_slots}"
@@ -272,8 +307,11 @@ mkdir -p "$slot_dir"
 
 # Multimodal is lazy: the encoder loads only for 1x64k-vision or an explicit
 # --mmproj on; the router upgrades a running text tier on the first image.
+# muse-glimmer is the exception: image and video are the reason it exists, so
+# every tier keeps the mmproj unless --mmproj off says otherwise.
 mmproj_file=""
-if [[ "$tier" == "1x64k-vision" || "$mmproj_mode" == "on" ]]; then
+if [[ "$tier" == "1x64k-vision" || "$mmproj_mode" == "on" \
+   || ( "$family" == "muse-glimmer" && "$mmproj_mode" != "off" ) ]]; then
   mmproj_file="$model_dir/$mmproj_name"
 elif [[ "$mmproj_mode" != "off" && "$mmproj_mode" != "auto" ]]; then
   printf 'Unknown --mmproj: %s (want on|off|auto)\n' "$mmproj_mode" >&2
@@ -295,7 +333,11 @@ if [[ "$slots_key_only" == "1" ]]; then
   ctx_slot=$(( ctx / slots ))
   spec_id="none"
   if (( ${#spec[@]} > 0 )); then
-    if [[ "$family" == "qwen4" ]]; then spec_id="draft-mtp:nmax=1"; else spec_id="draft-mtp:nmax=$mtp_n"; fi
+    case "$family" in
+      qwen4) spec_id="draft-mtp:nmax=1" ;;
+      muse-glimmer) spec_id="draft-dflash2:nmax=15" ;;
+      *) spec_id="draft-mtp:nmax=$mtp_n" ;;
+    esac
   fi
   if [[ "$family" == "qwen4" ]]; then
     # -L: the Engram shard is a symlink whose target selects the n-gram table
@@ -329,6 +371,18 @@ fi
 if [[ -n "$mmproj_file" && ! -f "$mmproj_file" ]]; then
   printf 'Missing mmproj encoder: %s\n' "$mmproj_file" >&2
   exit 2
+fi
+
+# The drafter is a second GGUF beside the weights; -ngld 999 keeps every draft
+# layer on the GPU. -md is appended only after the slot key has been answered,
+# which must stay available before any file exists.
+if [[ "$family" == "muse-glimmer" ]] && (( ${#spec[@]} > 0 )); then
+  draft_file="$model_dir/$draft_name"
+  if [[ ! -f "$draft_file" ]]; then
+    printf 'Missing draft model: %s\n' "$draft_file" >&2
+    exit 2
+  fi
+  spec+=(-md "/models/$(basename -- "$draft_file")" -ngld 999)
 fi
 
 # Per-token KV estimate (MiB per 1024 tokens) by llama cache type. qwen3.8
@@ -371,6 +425,28 @@ required_mib_q38() {
   printf '%d|%d|%d|%d' "$total" "$weights_mib" "$kv_mib" "$draft_mib"
 }
 
+# muse-glimmer: dense 30B with the mmproj and (optionally) the drafter loaded.
+# Calibrated 2026-12-20 on the 4090: q4_0 KV grows 5.6 MiB per 1024 tokens
+# (2 kv heads, 13 global layers) and the drafter costs ~2.6 GiB, not its 1.75
+# GiB file (it allocates its own compute graph). Measured idle: 17,883 MiB at
+# 256K without the drafter, 20,413 MiB with it, 19,313 / 22,001 MiB at 512K.
+# overhead 256 covers fragmentation only; model and mmproj count at file size.
+required_mib_muse() {
+  local cap="$1"
+  local kv_mib weights_mib extra_mib total
+  kv_mib="$(awk -v c="$cap" 'BEGIN { printf "%d", (c / 1024) * 5.6 }')"
+  weights_mib=$(($(stat -c%s -- "$file" 2>/dev/null || printf '0') / 1048576))
+  extra_mib=0
+  if [[ -n "$mmproj_file" ]]; then
+    extra_mib=$((extra_mib + $(stat -c%s -- "$mmproj_file") / 1048576))
+  fi
+  if (( ${#spec[@]} > 0 )); then
+    extra_mib=$((extra_mib + 2600))
+  fi
+  total=$((weights_mib + kv_mib + extra_mib + 256))
+  printf '%d|%d|%d|%d' "$total" "$weights_mib" "$kv_mib" "$extra_mib"
+}
+
 # qwen4: required_mib <file> <total_ctx> <kv_type> <extra_weights> <ncmoe> <cache>
 #   -> "total|weights|kv|offload". -ncmoe N moves the experts of the first N
 # layers to CPU (expert_mib each) and --moe-cache-mib keeps hot slices on GPU.
@@ -411,6 +487,17 @@ if [[ "$family" == "qwen4" ]]; then
     fi
     exit 0
   fi
+elif [[ "$family" == "muse-glimmer" ]]; then
+  estimate="$(required_mib_muse "$ctx")"
+  need_mib="${estimate%%|*}"; rest="${estimate#*|}"
+  weights_mib="${rest%%|*}"; rest="${rest#*|}"
+  kv_mib="${rest%%|*}"; extra_mib="${rest##*|}"
+  if [[ "$estimate_only" == "1" ]]; then
+    printf 'Estimate: weights ~%d MiB + kv ~%d MiB (%s %s tokens) + mmproj/draft %d MiB + overhead 256 MiB = ~%d MiB (%.1f GiB)\n' \
+      "$weights_mib" "$kv_mib" "$ctx" "$kv_type" "$extra_mib" "$need_mib" \
+      "$(awk -v m="$need_mib" 'BEGIN { printf "%.1f", m / 1024 }')"
+    exit 0
+  fi
 else
   draft_flag=0; (( ${#spec[@]} > 0 )) && draft_flag=1
   estimate="$(required_mib_q38 "$file" "$ctx" "$kv_type" "$mmproj_file" "$draft_flag")"
@@ -442,7 +529,7 @@ if [[ "$vram_check" == "1" ]]; then
         printf 'error: setup needs more than total VRAM\n' >&2
         exit 3
       fi
-      if [[ "$family" == "qwen4" ]]; then
+      if [[ "$family" == "qwen4" || "$family" == "muse-glimmer" ]]; then
         if (( need_mib + min_headroom > total_mib )); then
           printf 'error: setup would leave less than the %d MiB reserve on an idle card\n' \
             "$min_headroom" >&2
@@ -481,8 +568,13 @@ if [[ "$family" == "qwen4" ]]; then
   # Engram to host RAM: mmap + lazy-mode on + the tensor override.
   args+=(-lm mmap -lzm on -ot per_layer_token_embd=CPU)
 fi
+if [[ "$family" == "muse-glimmer" ]]; then
+  # The measured boot used mmap. Media is the whole point of this family, so a
+  # private/LAN URL is allowed too; the verified path is still the data URL.
+  args+=(-lm mmap --media-allow-private-urls)
+fi
 args+=("${spec[@]}")
-args+=(--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.00)
+args+=(--temp 1.0 --top-p 0.95 --top-k "$top_k" --min-p 0.00)
 args+=(--slot-save-path /slot-cache --host 0.0.0.0 --port "$port")
 if [[ "$family" == "qwen4" ]] && (( ncmoe > 0 )); then
   args+=(-ncmoe "$ncmoe" --moe-cache-mib "$moe_cache_mib")

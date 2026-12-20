@@ -20,12 +20,16 @@ public static class StaticModels
             if (!first) sb.Append(", ");
             first = false;
             bool vision = s.Family == ModelCatalog.Qwen4 || s.VisionDefault;
+            // The mmproj decodes video for every muse-glimmer tier (muse-glimmer
+            // is the only family whose projector has a video path).
+            bool video = s.Family == ModelCatalog.MuseGlimmer;
             sb.Append("{\"id\": \"").Append(s.Id)
               .Append("\", \"object\": \"model\", \"owned_by\": \"").Append(s.Owner)
               .Append("\", \"name\": \"").Append(s.Id)
               .Append("\", \"context_window\": ").Append(s.Window)
               .Append(", \"max_model_len\": ").Append(s.Window)
               .Append(", \"modalities\": {\"vision\": ").Append(vision ? "true" : "false")
+              .Append(", \"video\": ").Append(video ? "true" : "false")
               .Append("}}");
         }
         sb.Append("]}");

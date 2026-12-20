@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # llama.cpp check: serve.sh syntax, profile/tier parsing, slot key, estimate
-# and dry-run forwarding for qwen3.8 and qwen4.
+# and dry-run forwarding for qwen3.8, qwen4 and muse-glimmer.
 set -euo pipefail
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,6 +53,14 @@ done
 # The 2x256k split holds the same 524,288 total KV as 1x512k/4x128k.
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x256k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:1x512k --slot-key)" ]]
 [[ "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:2x256k --slot-key)" != "$(slot_key --profile qwen4:GSQ-RCO-IQ3_XXS:4x128k --slot-key)" ]]
+
+km="$(slot_key --profile muse-glimmer:UD-Q4_K_XL:1x256k --slot-key)"
+[[ "$km" =~ ^muse-glimmer-[0-9a-f]{10}$ ]]
+[[ "$km" == "$(slot_key --profile muse-glimmer:UD-Q4_K_XL:1x256k --slot-key)" ]]
+# The video tier drops the drafter: different state, different key.
+[[ "$km" != "$(slot_key --profile muse-glimmer:UD-Q4_K_XL:1x512k-video --slot-key)" ]]
+! slot_key --profile muse-glimmer:UD-Q4_K_XL:1x1024k --slot-key >/dev/null 2>&1
+! slot_key --profile muse-glimmer:BAD:1x256k --slot-key >/dev/null 2>&1
 
 # ---- image pin (parsed from the script; a tag lookup would not prove the
 # exact build is present locally). ----
@@ -137,6 +145,49 @@ if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2
 
   out="$(run4 --profile qwen4:UD-IQ3_XXS:1x256k --dry-run)"
   grep -q -- '-c 262144' <<<"$out"
+fi
+
+# ---- muse-glimmer file math (needs the pinned image for the inspect gate) ----
+if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2>&1; then
+  md="$tmp/models/Muse-Glimmer-1.5-30B/UD-Q4_K_XL"
+  mkdir -p -- "$md"
+  truncate -s 15686273120 "$md/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+  truncate -s 1883987232 "$md/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+  truncate -s 1664293824 "$md/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+  runm() {
+    MODEL_ROUTER_MODELS_DIR="$tmp/models" MODEL_ROUTER_NO_VRAM_CHECK=1 \
+      "$root/serve.sh" "$@"
+  }
+
+  runm --profile muse-glimmer:UD-Q4_K_XL:1x256k --estimate | grep -qE '~[0-9]+ MiB'
+  runm --profile muse-glimmer:UD-Q4_K_XL:1x512k-video --estimate | grep -qE '~[0-9]+ MiB'
+
+  out="$(runm --profile muse-glimmer:UD-Q4_K_XL:1x256k --dry-run)"
+  grep -q -- '--alias muse-glimmer:UD-Q4_K_XL:1x256k' <<<"$out"
+  grep -q -- '-c 262144' <<<"$out"
+  grep -q -- '--parallel 1' <<<"$out"
+  grep -q -- '--spec-type draft-dflash2' <<<"$out"
+  grep -q -- '--spec-draft-n-max 15' <<<"$out"
+  grep -q -- '-ngld 999' <<<"$out"
+  grep -q -- '-md /models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
+  # Model-card sampling, not the calibrated top-k 20 of the other families.
+  grep -q -- '--top-k 64' <<<"$out"
+  grep -q -- '--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
+  grep -q -- '-lm mmap' <<<"$out"
+  grep -q -- '--media-allow-private-urls' <<<"$out"
+  grep -q -- '--slot-save-path /slot-cache' <<<"$out"
+
+  out="$(runm --profile muse-glimmer:UD-Q4_K_XL:1x512k-video --dry-run)"
+  grep -q -- '-c 524288' <<<"$out"
+  grep -q -- '--parallel 1' <<<"$out"
+  ! grep -q -- '--spec-type' <<<"$out"
+  ! grep -q -- '-md ' <<<"$out"
+  grep -q -- '--top-k 64' <<<"$out"
+  # Image and video are the reason the family exists: the encoder is default.
+  grep -q -- '--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
+
+  out="$(runm --profile muse-glimmer:UD-Q4_K_XL:1x256k --mmproj off --dry-run)"
+  ! grep -q -- '--mmproj' <<<"$out"
 fi
 
 printf '%s\n' 'llama.cpp checks passed.'

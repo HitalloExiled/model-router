@@ -93,6 +93,17 @@ public static class Effort
             ["high"] = new("xhigh"),
             ["xhigh"] = new("xhigh"),
         },
+        // Muse's template accepts exactly low/medium/high/xhigh (anything else
+        // raises inside the template) and has no off switch: a level it does not
+        // know is dropped by the engine and the xhigh default returns.
+        [ModelCatalog.MuseGlimmer] = new Dictionary<string, EffortPolicy>
+        {
+            ["none"] = new("low"),
+            ["low"] = new("low"),
+            ["medium"] = new("medium"),
+            ["high"] = new("high"),
+            ["xhigh"] = new("xhigh"),
+        },
     };
 
     private static readonly Dictionary<string, Dictionary<string, string>> styles = new()
@@ -105,6 +116,11 @@ public static class Effort
     };
 
     private static readonly Dictionary<string, string> aliases = new() { ["minimal"] = "low" };
+
+    // Families whose template has no off switch. Forwarding "none" would be
+    // dropped by the engine (and the default strength would come back), so it
+    // is replaced by the lowest strength instead.
+    private static readonly HashSet<string> noThinkingOff = new() { ModelCatalog.MuseGlimmer };
 
     // Strata accepts only none/low/medium/high. xhigh is clamped to high, and
     // no few-shot style is injected: the engine's template is the control.
@@ -371,6 +387,11 @@ public static class Effort
         var p = GetPolicy(family, effort);
         string template = p.Template;
         meta = meta with { Template = template };
+        if (effort == "none" && noThinkingOff.Contains(family ?? ""))
+        {
+            notes.Add("no thinking-off in this template: effort none->low");
+            effort = "low";
+        }
         bool toolLoop = family == ModelCatalog.Bonsai && effort != "none" && HasToolContext(decoded);
         if (toolLoop) meta = meta with { ToolLoop = true };
         string? mode = ThinkingMode(decoded, path);

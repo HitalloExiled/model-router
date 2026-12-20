@@ -17,7 +17,7 @@
 # Manual steps NOT covered (must be done once per machine):
 #   - Install Docker CE + nvidia-container-toolkit
 #   - Add user to docker group: sudo usermod -aG docker $USER
-#   - Download model artifacts (~40 GB total): scripts/download-models.sh all
+#   - Download model artifacts (~137 GB for the default set): scripts/download-models.sh all
 set -euo pipefail
 
 # Machine-local overrides (models/slot paths) live outside the repo.
@@ -116,10 +116,10 @@ log "docker daemon ok; GPU visible"
 # ---------------------------------------------------------------------------
 log "Ensuring docker images..."
 
-LLAMACPP_IMAGE="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085}"
+LLAMACPP_IMAGE="${MODEL_ROUTER_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3}"
 
-# One build for the whole llama.cpp engine (qwen3.8 and qwen4). Pinned by
-# digest because the mutable server-cuda tag has moved past it.
+# One build for the whole llama.cpp engine (qwen3.8, qwen4 and muse-glimmer).
+# Pinned by digest because the mutable server-cuda tag has moved past it.
 if ! docker image inspect "${LLAMACPP_IMAGE}" >/dev/null 2>&1; then
   log "Pulling ${LLAMACPP_IMAGE} (first time, ~7GB)..."
   docker pull "${LLAMACPP_IMAGE}"
@@ -162,6 +162,7 @@ MODELS_DIR="${MODEL_ROUTER_MODELS_DIR:-${DATA_ROOT}/models}"
 QWEN38_DIR="${MODELS_DIR}/Qwen3.8-27B/IQ3_S-gsq-rco"
 BONSAI_DIR="${MODELS_DIR}/Bonsai-2.5-27B/PTQ1_0-mtp"
 QWEN4_DIR="${MODELS_DIR}/Qwen4-35B-A3B"
+MUSE_DIR="${MODELS_DIR}/Muse-Glimmer-1.5-30B/UD-Q4_K_XL"
 QWEN38_BASE="${QWEN38_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf"
 QWEN38_MTP="${QWEN38_DIR}/Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf"
 QWEN38_MM="${QWEN38_DIR}/mmproj-Qwen3.8-27B-BF16.gguf"
@@ -171,6 +172,9 @@ QWEN4_IQ4_DIR="${QWEN4_DIR}/UD-IQ4_XS"
 QWEN4_IQ4="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 QWEN4_ENGRAM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf"
 QWEN4_MM="${QWEN4_IQ4_DIR}/Qwen4-35B-A3B-mmproj-F16.gguf"
+MUSE_BASE="${MUSE_DIR}/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+MUSE_DRAFT="${MUSE_DIR}/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
+MUSE_MM="${MUSE_DIR}/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf"
 
 MISSING=0
 missing() {
@@ -185,12 +189,15 @@ missing() {
 [[ -f "${QWEN4_IQ4}" ]] || missing "Qwen4 IQ4_XS body" "${QWEN4_IQ4}"
 [[ -f "${QWEN4_ENGRAM}" ]] || missing "Qwen4 Engram shard" "${QWEN4_ENGRAM}"
 [[ -f "${QWEN4_MM}" ]] || missing "Qwen4 vision projector" "${QWEN4_MM}"
+[[ -f "${MUSE_BASE}" ]] || missing "Muse Glimmer weights" "${MUSE_BASE}"
+[[ -f "${MUSE_DRAFT}" ]] || missing "Muse Glimmer dflash2 drafter" "${MUSE_DRAFT}"
+[[ -f "${MUSE_MM}" ]] || missing "Muse Glimmer vision/video projector" "${MUSE_MM}"
 
 if [[ "${MISSING}" -eq 1 ]]; then
   printf '\n' >&2
-  printf 'Download the missing artifacts (~81 GB for the three families):\n' >&2
+  printf 'Download the missing artifacts (~137 GB for the default set):\n' >&2
   printf '  %s/scripts/download-models.sh all\n' "${ROOT_DIR}" >&2
-  printf '  # or one stack: qwen38 | bonsai | qwen4\n' >&2
+  printf '  # or one stack: qwen38 | bonsai | qwen4 | gsq | muse\n' >&2
 fi
 
 # ---------------------------------------------------------------------------

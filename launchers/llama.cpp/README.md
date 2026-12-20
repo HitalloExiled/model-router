@@ -4,7 +4,7 @@
 serves. The model is `<family>:<variant>:<tier>`, so the launcher file never
 names one.
 
-- `serve.sh` — launcher (qwen3.8, qwen4), VRAM gate, `--list`, `--slot-key`
+- `serve.sh` — launcher (qwen3.8, qwen4, muse-glimmer), VRAM gate, `--list`, `--slot-key`
 - `check.sh` — syntax, profile/tier parsing, slot key and estimate/dry-run
 
 Run `./check.sh` to validate without loading a model.
@@ -18,16 +18,14 @@ Run `./check.sh` to validate without loading a model.
 
 Run `./check.sh` to validate.
 
-## Runtime pin
+## qwen3.8 engine history
 
-The engine uses one pinned image for both families, described under the
-qwen4 runtime pin below: `b12973` (revision `59b7165`), named once in
-`BackendManager` and `serve.sh`. qwen3.8 ran `b12464` (revision `d3c3e24`,
-2026-11-17) before the pin was unified; b12973 measured no gain on Qwen3.8,
-so the move costs nothing.
+The engine uses one pinned image for every family, described under the
+[Runtime pin](#runtime-pin) below: `b13537` (revision `3e09b633`), named once
+in `BackendManager` and `serve.sh`.
 
-Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-`MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12110`/v0.9.0 before that).
+Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12973` via
+`MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12375` before that).
 
 A/B 2026-11-20 (b12464 vs b12375), same model/prompt, 3 runs per profile for 1x200k:
 prefill 2461.8 → 2431.6 t/s (-1.2%), decode 89.1 → 88.5 (-0.7%), MTP 112/71 and
@@ -282,17 +280,84 @@ The pre-flight estimate is recalibrated from these points: q4_0 KV costs
 (23,010 MiB + 512 reserve < 24,564 total) and 5×128K is refused (24,802 >
 24,564). The same envelope reproduces every measured geometry within 1 GiB.
 
+## muse-glimmer
+
+**Muse Glimmer 1.5 30B** (Meta, Apache 2.0, dense multimodal
+text/image/video→text) from
+[unsloth/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF).
+It is the first family where vision is not an optional upgrade: every tier
+loads the `mmproj-Q4_K_M` encoder (image **and** video), and there is no
+text-only tier.
+
+- `--profile muse-glimmer:<variant>:<tier>` (variant `UD-Q4_K_XL`)
+- Weights `UD-Q4_K_XL` (14.6 GiB) + `mmproj Q4_K_M` (1.6 GiB) + the dflash2
+  drafter (`dflash-…-Q4_K_M`, 1.75 GiB file, ~2.6 GiB resident) on the general
+  tier only.
+- Port default `18096` (`MODEL_ROUTER_MUSE_PORT`).
+- `--top-k 64` (the model card; the other families run `--top-k 20`).
+- The drafter is a second GGUF beside the weights: `--spec-type draft-dflash2
+  --spec-draft-n-max 15 -md <file> -ngld 999`.
+
+| model id | slots × ctx | KV | drafter | measured |
+|---|---|---|---|---|
+| `muse-glimmer:UD-Q4_K_XL:1x256k` | 1 × 262144 | q4_0 | dflash2 n=15 | 20,413 MiB, 129 t/s decode |
+| `muse-glimmer:UD-Q4_K_XL:1x512k-video` | 1 × 524288 | q4_0 | none | 21,300 MiB, 48 t/s decode |
+
+Drafter: 256K goes from 47–48 t/s to 114–149 t/s (2.6–2.7×) for ~2.6 GiB.
+The video tier drops it deliberately: the ViT prefill dominates and the 1.75
+GiB buy headroom on a 24 GiB card with the desktop running. At 512K the
+drafter would put the tier at ~23.0 GiB and it still measured no gain on the
+video path. Both tiers share the weights file; the tier picks the geometry.
+
+### Media: image and video
+
+The encoder is loaded for every Muse tier by default (`--mmproj off` opts
+out). The router's lazy vision upgrade is unchanged; Muse just never starts
+without it.
+
+Video is read through libmtmd and **only a data URL (base64) is verified
+here**. In this build (b13537):
+
+- **1200 frames per clip maximum, sampled at 4 fps** (`--video-fps` default
+  4.0): a 5-minute clip is 1200 frames; anything longer is subsampled, not
+  made more expensive. `--video-fps` does change the sampling rate, but the
+  1200-frame cap still bounds the cost.
+- Cost is **~18.5 tokens/frame at 640×360 and ~65 at 720p** (resolution
+  pooling), i.e. ~74 tokens per second of 640×360 video. The 256
+  tokens/frame figure is a ceiling that is never reached.
+- Practical budget: **5 min 720p ≈ 78k prompt tokens**, prefilled in ~119 s
+  at ~746 t/s; **two 5-min 720p clips ≈ 156k tokens in ~248 s**. That is why
+  the video tier is 512K: two clips plus screenshots and conversation.
+- **No audio.** Muse 1.5 does not listen; an audio track is ignored.
+- `--image-max-tokens` does **not** affect video (it only raises the image
+  budget; images default to 1024 tokens each).
+- A local path or `file://` **fails** in this build (`ffprobe failed for
+  '<buffer>'`), and so does a relative name with `--media-path`; the server
+  reads the file into a non-seekable buffer. Only a data URL (or a real HTTP
+  URL) works. The launcher allows private/LAN URLs with
+  `--media-allow-private-urls`; the container→host direction was not
+  reachable on this machine (firewalld), so data URL is the tested path.
+- Video + `reasoning_effort=xhigh` (the default) spends its whole budget
+  thinking and can return empty content; send `low` for video requests.
+
+The router itself is media-agnostic: `Media.Has` already recognises
+`video_url`/`input_video` and turns the mmproj on for the same tier. OpenCode
+2.6.4 will not attach video to this provider (it requires a `generate-content`
+route and a `video` capability it never discovers), so video is exercised
+through the API, not the harness.
+
 ## Runtime pin
 
 The CUDA image is pinned **by digest** in `BackendManager` and
 `serve.sh`, one image for the whole engine:
 
-    ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085
+    ghcr.io/ggml-org/llama.cpp@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3
 
-`b12973` (revision `59b7165`). qwen4 needs this build and it measured no gain
-on Qwen3.8, so qwen3.8 and qwen4 share it. Per-build `server-cuda-bXXXX` tags
-stopped at `b12429`; the digest is what freezes the build. Override with
-`MODEL_ROUTER_LLAMACPP_IMAGE`.
+`b13537` (revision `3e09b633`), the first build whose `libmtmd` knows
+`muse-glimmer-1.5`. The 2026-12-20 A/B measured no qwen4/qwen3.8 regression
+(decode +5%/+3%, prefill equal, VRAM equal or lower), so the engine shares it.
+Per-build `server-cuda-bXXXX` tags stopped at `b12429`; the digest is what
+freezes the build. Override with `MODEL_ROUTER_LLAMACPP_IMAGE`.
 
 ## Artifacts
 
@@ -304,6 +369,17 @@ with `MODEL_ROUTER_MODELS_DIR` pointing at the base
 (`$MODEL_ROUTER_MODELS_DIR/Qwen4-35B-A3B/<variant>`). The router boots the tier
 on demand; after `MODEL_ROUTER_IDLE_SEC` idle it saves the warm slots and stops
 the container.
+
+Muse Glimmer has its own target:
+
+```
+scripts/download-models.sh muse   # 3 files, ~19.2 GB, into
+                                  # Muse-Glimmer-1.5-30B/UD-Q4_K_XL/
+```
+
+All three files carry a size and SHA-256 in the script. The weights are shared
+by both tiers; the drafter is unused by `1x512k-video` but is downloaded because
+the general tier needs it.
 
 The opt-in GSQ quant is not in that script yet. From
 `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` fetch the body

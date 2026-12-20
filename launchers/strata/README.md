@@ -27,6 +27,7 @@ Only the Qwen4 quants boot:
 | `qwen4:UD-IQ4_XS:2x128k` | not measured here; same architecture, expected to boot |
 | `qwen3.8:IQ3_S-gsq-rco:*` | **fails fast**: the image does not know this family/variant (exit 4 after mapping) |
 | `bonsai-2.5:PTQ1_0-mtp:*` | **fails fast**: the image does not know this variant (exit 4 after mapping) |
+| `muse-glimmer:UD-Q4_K_XL:*` | **fails fast**: refused by the launcher itself (exit 4 before the model gates); Strata has no multimodal projector |
 
 There is no fixed support list in the router: a model is supported when Strata
 boots it and answers a smoke request. The launcher maps the image's fast
@@ -113,6 +114,34 @@ A missing or mismatched sidecar sends the boot through the entrypoint, which
 rewrites the config; the launcher records the image id only once the server
 reports ready, so a failed boot never vouches for a config it did not write.
 `MODEL_ROUTER_STRATA_FAST_BOOT=0` forces the entrypoint.
+
+## Known upstream noise: engine `--help` segfault
+
+`strata --help` (and `-h`) crashes with exit 139 after printing up to the
+`--deterministic` entry. It is the flag inventory that `strata launch` and
+`strata tune` run in a subprocess (`params.engine_help_text()`), not the
+server: `--serve` and `--version` never call `usage()`. The probe keeps the
+truncated text and the launch continues, so serving is unaffected. The real
+effects are one kernel `segfault at 706c6568` line per probe, a 129 MB core
+dump (without the limit below), and the Advanced table missing every option
+printed after `--deterministic`; we pass `TUNE=skip` plus explicit
+`STRATA_SET` flags, so the table is not used.
+
+Cause: the `--deterministic` line contains a literal `%`
+(`Decode about 3% slower`) inside the `std::fprintf` format string in
+`engine/src/program/generate.cpp`, so `% s` is parsed as a `%s` conversion
+with no argument. `0x706c6568` is ASCII "help". The fix is one character
+(`3%` -> `3%%`).
+
+Upstream: issues #7754 and #8474; PRs #7692, #7891, #8536 and #9250 were
+still open and unmerged on 2026-12-17. Strata 0.2.33 (engine 0.1.83) still
+carries the unescaped line, so updating the image does not fix it.
+
+The fast path never runs `strata launch`, so it never probes `--help`. Both
+`docker run` shapes pass `--ulimit core=0`: the probe still exits 139 and the
+kernel still logs it, but Docker's default `core=unlimited` no longer writes
+a 129 MB core per probe. There is no local patch for the engine binary; do
+not run the probe by hand.
 
 ## Slot save/restore
 

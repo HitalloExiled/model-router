@@ -21,6 +21,8 @@ public static class Profiles
         IdsWhere(s => s.Family == ModelCatalog.Bonsai);
     public static readonly IReadOnlyCollection<string> Qwen4All =
         IdsWhere(s => s.Family == ModelCatalog.Qwen4);
+    public static readonly IReadOnlyCollection<string> MuseAll =
+        IdsWhere(s => s.Family == ModelCatalog.MuseGlimmer);
 
     // Weights file per id, mirroring the launcher's per-tier file.
     public static readonly IReadOnlyDictionary<string, string> Qwen38Files =
@@ -32,8 +34,11 @@ public static class Profiles
     public static readonly IReadOnlyDictionary<string, string> Qwen4Files =
         ModelCatalog.All.Where(s => s.Family == ModelCatalog.Qwen4)
             .ToDictionary(s => s.Id, s => s.WeightsFile, StringComparer.Ordinal);
+    public static readonly IReadOnlyDictionary<string, string> MuseFiles =
+        ModelCatalog.All.Where(s => s.Family == ModelCatalog.MuseGlimmer)
+            .ToDictionary(s => s.Id, s => s.WeightsFile, StringComparer.Ordinal);
 
-    // Every routed model (32). LlamaAll is the same set: all families run
+    // Every routed model (34). LlamaAll is the same set: all families run
     // llama.cpp builds and none gets an injected reasoning budget.
     public static readonly IReadOnlyCollection<string> ProfilesSet =
         ModelCatalog.All.Select(s => s.Id).ToArray();
@@ -56,12 +61,12 @@ public static class Profiles
 
     // Default image refs, kept here so the fallback slot key can include the
     // build without duplicating the pin in BackendManager. One pin per engine:
-    // llama.cpp serves qwen3.8 and qwen4 with the same image.
-    // b12973 (revision 59b7165) is the build qwen4 needs; it was measured on
-    // Qwen3.8 with no gain, so sharing it costs nothing. b12464 was the
-    // qwen3.8-only pin and is gone.
+    // llama.cpp serves qwen3.8, qwen4 and muse-glimmer with the same image.
+    // b13537 (revision 3e09b633) is the first build whose libmtmd knows
+    // muse-glimmer-1.5, and the 2026-12-20 A/B showed no regression on qwen4 or
+    // qwen3.8 (decode +5%/+3%, prefill equal, VRAM equal or lower).
     public const string DefaultLlamaCppImage =
-        "ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085";
+        "ghcr.io/ggml-org/llama.cpp@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3";
     // prism is built locally from the PrismML fork; the tag is the GPU arch.
     public const string DefaultPrismImage = "prism:sm89";
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by

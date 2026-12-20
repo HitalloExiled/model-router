@@ -216,4 +216,28 @@ public class EffortTests
         var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
         Assert.Equal("none", (string)decoded["reasoning_effort"]!);
     }
+
+    [Fact] public void MuseNoneBecomesLow()
+    {
+        // The Muse template has no off: "none" would be dropped by the engine
+        // and the xhigh default would come back, so it becomes the lowest.
+        var body = Encoding.UTF8.GetBytes(
+            "{\"model\":\"muse-glimmer:UD-Q4_K_XL:1x256k-none\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+        var r = Effort.Normalize("/v1/chat/completions", body);
+        var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+        Assert.Equal("low", (string)decoded["reasoning_effort"]!);
+    }
+
+    [Fact] public void MuseLevelsPassThrough()
+    {
+        foreach (var level in new[] { "low", "medium", "high", "xhigh" })
+        {
+            var body = Encoding.UTF8.GetBytes(
+                "{\"model\":\"muse-glimmer:UD-Q4_K_XL:1x512k-video-" + level + "\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}");
+            var r = Effort.Normalize("/v1/chat/completions", body);
+            Assert.Equal("muse-glimmer:UD-Q4_K_XL:1x512k-video", r.Profile);
+            var decoded = JsonNode.Parse(Encoding.UTF8.GetString(r.NewBody))!;
+            Assert.Equal(level, (string)decoded["reasoning_effort"]!);
+        }
+    }
 }

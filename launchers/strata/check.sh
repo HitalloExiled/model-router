@@ -7,6 +7,11 @@
 # tests) run, so this never pulls the image, touches the GPU or downloads.
 set -euo pipefail
 
+# The caller's runtime env must not steer the translation asserts: the router
+# exports MODEL_ROUTER_STRATA_PLE_IO=mmap, which the fast-path config below
+# does not carry, so every fast-boot test would silently fall back.
+unset MODEL_ROUTER_STRATA_PLE_IO
+
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
@@ -121,6 +126,9 @@ grep -q -- '--label model-router.mmproj=off' <<<"$out"
 grep -q -- ':/model:ro' <<<"$out"
 grep -q -- ':/src:ro' <<<"$out"
 grep -q -- ':/data:z' <<<"$out"
+# The engine's --help probe segfaults upstream (issue #7754); core=0 keeps the
+# 129 MB core dump out of systemd-coredump in both boot modes.
+grep -q -- '--ulimit core=0' <<<"$out"
 grep -q -- 'ghcr.io/niko1221/strata:0.2.31-cuda13' <<<"$out"
 ! grep -qE 'curl|wget|hf download|huggingface-cli' <<<"$out"
 
@@ -287,6 +295,7 @@ grep -q -- 'MODEL_PATH=/model' <<<"$out"
 out="$(MODEL_ROUTER_STRATA_FAST_BOOT=0 run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check --dry-run)"
 grep -q -- 'MODEL_PATH=/model' <<<"$out"
 grep -q -- 'model-router.boot=entrypoint' <<<"$out"
+grep -q -- '--ulimit core=0' <<<"$out"
 
 # ---- family mapping and body selection ----
 out="$(run --profile qwen3.8:IQ3_S-gsq-rco:1x96k --no-vram-check --dry-run)"
@@ -300,6 +309,11 @@ out="$(run --profile bonsai-2.5:PTQ1_0-mtp:1x256k --no-vram-check --dry-run)"
 grep -q -- 'FAMILY=bonsai-2.5-27b' <<<"$out"
 # Bonsai's only file is *-mtp.gguf; it is the model and must be staged.
 [[ -L "$data/stage/PTQ1_0-mtp/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf" ]]
+
+# muse-glimmer has no Strata build: the launcher itself answers exit 4, before
+# any model or image gate, so the router caches the incompatibility.
+run --profile muse-glimmer:UD-Q4_K_XL:1x256k --dry-run >/dev/null 2>&1 \
+  && { printf 'expected incompatibility exit for muse-glimmer\n' >&2; exit 1; } || [[ $? -eq 4 ]]
 
 # ---- gates ----
 # Missing vision encoder is exit 2.

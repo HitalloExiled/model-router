@@ -196,6 +196,11 @@ case "$family" in
   qwen3.8) family_dir="Qwen3.8-27B" ;;
   bonsai-2.5) family_dir="Bonsai-2.5-27B" ;;
   qwen4) family_dir="Qwen4-35B-A3B" ;;
+  muse-glimmer)
+    # Strata has no muse-glimmer build: refuse with the incompatibility code so
+    # the router caches it and falls back to llama.cpp on the first request.
+    printf 'error: strata does not serve muse-glimmer (no projector support)\n' >&2
+    exit 4 ;;
   *) printf "error: unknown family '%s' (want qwen3.8 | bonsai-2.5 | qwen4)\n" "$family" >&2; exit 1 ;;
 esac
 if [[ ! "$tier" =~ ^([0-9]+)x([0-9]+)k(-vision)?$ ]]; then
@@ -488,7 +493,7 @@ if [[ "$boot_mode" == "fast" ]]; then
   # on the command line.
   docker_args=(
     run --rm --init --gpus all --name "$container_name"
-    --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
+    --ulimit memlock=-1:-1 --ulimit core=0 --shm-size 2g --stop-timeout 120
     --memory "${mem_gib}g" --memory-swap "${mem_swap_gib}g"
     --cidfile "$cid_file"
     -p "127.0.0.1:${port}:${port}"
@@ -510,7 +515,7 @@ if [[ "$boot_mode" == "fast" ]]; then
 else
   docker_args=(
     run --rm --init --gpus all --name "$container_name"
-    --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120
+    --ulimit memlock=-1:-1 --ulimit core=0 --shm-size 2g --stop-timeout 120
     --memory "${mem_gib}g" --memory-swap "${mem_swap_gib}g"
     --cidfile "$cid_file"
     -p "127.0.0.1:${port}:${port}"

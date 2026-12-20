@@ -31,7 +31,7 @@ Guidance for coding agents working in this repository.
 - Tag system milestones with annotated semver tags: `vMAJOR.MINOR.PATCH`.
 - `MINOR`: behavior or launcher change. `PATCH`: backward-compatible fix.
 - Tag `model-router` for each system milestone: the families (qwen3.8, bonsai2.5,
-  qwen4) are part of this repo now.
+  qwen4, muse-glimmer) are part of this repo now.
 - Never move or reuse a published tag. Push tags explicitly:
   `git push origin vX.Y.Z`.
 - Run each engine check (`launchers/*/check.sh`) before tagging.
@@ -39,17 +39,18 @@ Guidance for coding agents working in this repository.
 ## llama.cpp image pin
 
 - `launchers/llama.cpp/serve.sh` and the router's `LlamaCppImage` pin
-  `ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3c9140f5d63c15a17a3386499980b60ad993b683a562a48417b037085`
-  (`b12973`, revision `59b7165`). One image for the whole engine (qwen3.8 and
-  qwen4, one env: `MODEL_ROUTER_LLAMACPP_IMAGE`). Both files must name the
-  same digest.
+  `ghcr.io/ggml-org/llama.cpp@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3`
+  (`b13537`, revision `3e09b633`). One image for the whole engine (qwen3.8,
+  qwen4 and muse-glimmer, one env: `MODEL_ROUTER_LLAMACPP_IMAGE`). Both files
+  must name the same digest.
 - Per-build `server-cuda-bNNNNN` tags stopped at `b12429`, so the mutable
   `server-cuda` tag is the only channel and the digest is what actually
   freezes the build.
-- `b12464` was the qwen3.8-only pin; `b12973` measured no gain on Qwen3.8, so
-  the engine shares it. A bump moves both families at once.
+- `b13537` is the first build with `muse-glimmer-1.5` in `libmtmd`; the
+  2026-12-20 A/B measured no qwen4/qwen3.8 regression. A bump moves every
+  family at once.
 - To bump: pull the new image, boot a profile of each family, smoke test
   reasoning/tool calls/prefix cache, then update both files with the new
   digest.
-- Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12375` via
-  `MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12110`/v0.9.0 before that).
+- Rollback: `ghcr.io/ggml-org/llama.cpp:server-cuda-b12973` via
+  `MODEL_ROUTER_LLAMACPP_IMAGE` (and `b12375` before that).

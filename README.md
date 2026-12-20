@@ -70,6 +70,7 @@ $MODEL_ROUTER_DIR/models/
   Qwen3.8-27B/IQ3_S-gsq-rco/
   Bonsai-2.5-27B/PTQ1_0-mtp/
   Qwen4-35B-A3B/{UD-IQ4_XS,UD-IQ3_XXS,GSQ-RCO-IQ3_XXS}/
+  Muse-Glimmer-1.5-30B/UD-Q4_K_XL/
 ```
 
 The launchers derive `<FamilyDir>/<variant>` from the model id; there are no
@@ -98,9 +99,10 @@ read. Only the single root and the overrides above exist.
 A model id is always `<family>:<variant>:<tier>`, with `<variant>` the level-2
 directory verbatim and `<tier>` the boot geometry as `<slots>x<window>k`
 (minuscule `x`, window in 1024-token units, e.g. `1x96k`, `2x128k`, `4x64k`).
-The single tier that loads the image encoder carries the `-vision` suffix
-(`1x64k-vision`), because its geometry repeats another tier's. There is no
-alias table: an unknown id falls back to `qwen3.8:IQ3_S-gsq-rco:1x96k` with a
+A tier that repeats the geometry of another one carries a suffix: `-vision`
+for the qwen3.8 tier that loads the image encoder (`1x64k-vision`) and `-video`
+for the Muse Glimmer tier tuned for video (`1x512k-video`). There is no alias
+table: an unknown id falls back to `qwen3.8:IQ3_S-gsq-rco:1x96k` with a
 warning, and the launchers reject anything but the canonical form.
 
 Shells do not inherit `environment.d`, so the scripts read a gitignored `.env`
@@ -151,9 +153,10 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 |---|---|---|
 | `MODEL_ROUTER_QWEN38_SERVE_SH` | `launchers/llama.cpp/serve.sh` | launcher for `qwen3.8:*` |
 | `MODEL_ROUTER_QWEN4_SERVE_SH` | `launchers/llama.cpp/serve.sh` | launcher for `qwen4:*` |
+| `MODEL_ROUTER_MUSE_SERVE_SH` | `launchers/llama.cpp/serve.sh` | launcher for `muse-glimmer:*` |
 | `MODEL_ROUTER_BONSAI_SERVE_SH` | `launchers/prism/serve.sh` | launcher for `bonsai-*:*` |
 | `MODEL_ROUTER_STRATA_SERVE_SH` | `launchers/strata/serve.sh` | launcher used when `engine=strata` |
-| `MODEL_ROUTER_LLAMACPP_IMAGE` | `ghcr.io/ggml-org/llama.cpp@sha256:aeea46f3…` | llama.cpp image (b12973), shared by qwen3.8 and qwen4 |
+| `MODEL_ROUTER_LLAMACPP_IMAGE` |  `ghcr.io/ggml-org/llama.cpp@sha256:d9402242…` | llama.cpp image (b13537), shared by qwen3.8, qwen4 and muse-glimmer |
 | `MODEL_ROUTER_PRISM_IMAGE` | `prism:sm89` | local PrismML fork image for Bonsai |
 | `MODEL_ROUTER_STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.31-cuda13` | Strata engine image |
 
@@ -202,6 +205,7 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 |---|---|---|
 | `MODEL_ROUTER_QWEN38_PORT` | `18090` | port for `qwen3.8` when run directly |
 | `MODEL_ROUTER_QWEN4_PORT` | `18092` | port for `qwen4` when run directly |
+| `MODEL_ROUTER_MUSE_PORT` | `18096` | port for `muse-glimmer` when run directly |
 | `MODEL_ROUTER_MIN_HEADROOM_MIB` | `512` | free VRAM the gate wants |
 | `MODEL_ROUTER_NO_VRAM_CHECK` | `0` | `1` skips the gate |
 | `MODEL_ROUTER_SLOT_CACHE_DIR` | `$MODEL_ROUTER_DIR/cache/slots` | host dir bound to `/slot-cache` |
@@ -278,6 +282,38 @@ MTP depth 2 made that tier slower (117 vs 144 t/s) and was rejected.
 can never be restored into a resident one. Long-context decode is lower than
 the short-prompt figure: IQ4_XS 2×128K decodes ~84 t/s after a 120K prefill.
 
+## Muse-Glimmer-1.5-30B tiers
+
+`launchers/llama.cpp/serve.sh` boots **Muse Glimmer 1.5 30B** (Meta, Apache
+2.0, dense multimodal text/image/video→text). Every tier loads the Q4_K_M
+encoder: there is no text-only tier, because image and video are the reason
+the family exists. The 14.6 GiB UD-Q4_K_XL body is shared by both tiers; the
+dflash2 drafter (1.75 GiB file) is used by the general tier only.
+
+| catalog id | slots × ctx | KV | drafter | measured |
+|---|---|---|---|---|
+| `muse-glimmer:UD-Q4_K_XL:1x256k` | 1 × 256K | q4_0 | dflash2 n=15 | 20,413 MiB, 129 t/s decode (47–48 without) |
+| `muse-glimmer:UD-Q4_K_XL:1x512k-video` | 1 × 512K | q4_0 | none | 21,300 MiB, 48 t/s decode |
+
+The video tier trades the drafter's ~2.6 GiB for ViT prefill headroom: the
+video path is prefill-bound and measured no gain from drafting. 512K holds two
+5-minute 720p clips (~156k tokens) plus screenshots and conversation.
+
+Video cost, measured on this machine (b13537): **1200 frames per clip at
+4 fps**, ~18.5 tokens/frame at 640×360 and ~65 at 720p. A 5-minute 720p clip
+is ~78k prompt tokens and ~119 s of prefill; clips longer than 5 minutes are
+subsampled, not made more expensive. There is **no audio**. Video only works
+as a data URL (or a real HTTP URL): a local path or `file://` fails in this
+build, and `--image-max-tokens` does not apply to video. Use
+`reasoning_effort=low` for video; the `xhigh` default can spend the whole
+budget thinking and return empty content.
+
+The router accepts `video_url`/`input_video` through `/v1/chat/completions`
+(`Media.Has` turns the encoder on for the same tier). OpenCode 2.6.4 cannot
+attach video to a local provider — it requires a `generate-content` route and
+a `video` capability it never discovers — so video is a router/API feature
+today; inside OpenCode the family is image-only.
+
 ## Inference engines
 
 `MODEL_ROUTER_INFERENCE_ENGINE` picks the engine for the whole process:
@@ -302,6 +338,7 @@ Measured 2026-12-09 on the RTX 4090 (GPU idle):
 | `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV, ~51 s boot) |
 | `qwen3.8:IQ3_S-gsq-rco:*` | rejected fast (image does not know this family/variant) → exit 4 → native, 200 |
 | `bonsai-2.5:PTQ1_0-mtp:*` | rejected fast → exit 4 → native `prism` |
+| `muse-glimmer:UD-Q4_K_XL:*` | rejected fast (no projector support) → exit 4 → native `llama.cpp` |
 
 Strata v1 uses the image entrypoint, which exposes no `--slot-save-path`: slot
 save/restore and the prefill admission gate are disabled for `engine=strata`,
@@ -314,7 +351,8 @@ only its internal id) and `/health` reports `engine` and `engine_fallback`.
 Bonsai uses the local `prism:sm89` image built from the PrismML
 fork; rebuild it with `docker build -f launchers/prism/Dockerfile -t
 prism:sm89 .` from the repo root after a `docker system prune`.
-qwen3.8 and qwen4 use the same upstream llama.cpp image (`b12973`).
+qwen3.8, qwen4 and muse-glimmer use the same upstream llama.cpp image
+(`b13537`; b13537 is the first build whose `libmtmd` knows muse-glimmer-1.5).
 Validated 2026-12-09: with the image present, a Bonsai request under
 `engine=strata` logs the Strata exit‑4 fallback and answers 200 through
 `prism`, and the default engine boots Bonsai through `prism` directly.

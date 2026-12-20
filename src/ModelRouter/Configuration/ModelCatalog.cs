@@ -39,13 +39,16 @@ public static class ModelCatalog
     public const string Qwen38 = "qwen3.8";
     public const string Bonsai = "bonsai-2.5";
     public const string Qwen4 = "qwen4";
+    public const string MuseGlimmer = "muse-glimmer";
 
     public const string Qwen38Variant = "IQ3_S-gsq-rco";
     public const string BonsaiVariant = "PTQ1_0-mtp";
+    public const string MuseVariant = "UD-Q4_K_XL";
 
     private const string Qwen38Base = "Qwen3.8-27B-GSQ-RCO-IQ3_S.gguf";
     private const string Qwen38Mtp = "Qwen3.8-27B-GSQ-RCO-IQ3_S-mtp.gguf";
     private const string BonsaiPack = "Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf";
+    private const string MuseWeights = "Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf";
 
     private static ModelSpec Q38(string tier, int window, int slots, int speed,
         string kv, string spec, string weights, bool vision = false) =>
@@ -63,7 +66,14 @@ public static class ModelCatalog
             weights, window, slots, speed, "q4_0", "draft-mtp:nmax=1",
             false, false, ncmoe, cache, "llama.cpp");
 
-    // The 32 routed models. Every measured qwen4 GSQ geometry that boots is
+    // Muse carries the mmproj encoder on every tier: image and video are not
+    // optional, so VisionDefault is true in both rows.
+    private static ModelSpec Muse(string tier, int window, int speed, string spec) =>
+        new(MuseGlimmer, MuseVariant, tier, "Muse-Glimmer-1.5-30B", "serve.sh",
+            MuseWeights, window, 1, speed, "q4_0", spec,
+            false, true, 0, 0, "llama.cpp");
+
+    // The 34 routed models. Every measured qwen4 GSQ geometry that boots is
     // exposed: 5x128k and 4x160k need 655,360 KV tokens and fail to allocate
     // compute buffers at load, so they stay out of the catalog. The ceiling is
     // 524,288 total KV tokens (1x512k, 2x256k and 4x128k).
@@ -124,6 +134,13 @@ public static class ModelCatalog
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 131072, 3, 122),
         Q4("GSQ-RCO-IQ3_XXS", "4x128k",
             "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 131072, 4, 118),
+
+        // muse-glimmer — UD-Q4_K_XL (dense 30B). Measured 2026-12-20 with the
+        // mmproj loaded: 129 t/s decode (dflash2 draft) at 256K and 48 t/s
+        // without at 512K. The video tier drops the drafter because a clip costs
+        // prefill (119 s for a 5-minute 720p clip), not decode.
+        Muse("1x256k", 262144, 129, "draft-dflash2:nmax=15"),
+        Muse("1x512k-video", 524288, 48, "none"),
     ];
 
     public static readonly IReadOnlyDictionary<string, ModelSpec> ById =

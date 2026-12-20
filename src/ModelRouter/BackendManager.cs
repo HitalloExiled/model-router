@@ -52,17 +52,20 @@ public sealed class BackendManager : IAsyncDisposable
     public static readonly string Qwen4Serve = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_QWEN4_SERVE_SH")
         ?? LauncherPath("llama.cpp", "serve.sh");
+    // Same script as qwen3.8/qwen4; a separate env lets a deployment point the
+    // Muse family elsewhere without moving the others.
+    public static readonly string MuseServe = Environment.GetEnvironmentVariable(
+        "MODEL_ROUTER_MUSE_SERVE_SH")
+        ?? LauncherPath("llama.cpp", "serve.sh");
     public static readonly string StrataServe = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_STRATA_SERVE_SH")
         ?? LauncherPath("strata", "serve.sh");
-    // One pin for the whole llama.cpp engine (qwen3.8 + qwen4): b12973
-    // (revision 59b7165). Pinned by digest because per-build server-cuda-bXXXX
+    // One pin for the whole llama.cpp engine (qwen3.8 + qwen4 + muse-glimmer):
+    // b13537 (revision 3e09b633), the first build whose libmtmd knows
+    // muse-glimmer-1.5. Pinned by digest because per-build server-cuda-bXXXX
     // tags stopped at b12429 and the mutable tag moves on every upstream
-    // build. b12464 was the qwen3.8-only pin; b12973 was measured there with
-    // no gain, so the engine shares it. b12679 was evaluated on 2026-11-24 and
-    // rolled back: no throughput gain (prefill -5.6%) and its recurrent-state
-    // fixes #31913/#32434/#32137 were latent, never observed in our traffic.
-    // Rollback: server-cuda-b12375.
+    // build. The 2026-12-20 A/B measured no qwen4/qwen3.8 regression (decode
+    // +5%/+3%, prefill equal, VRAM equal or lower). Rollback: server-cuda-b12973.
     public static readonly string LlamaCppImage = Environment.GetEnvironmentVariable(
         "MODEL_ROUTER_LLAMACPP_IMAGE") ?? Profiles.DefaultLlamaCppImage;
     public static readonly string PrismImage = Environment.GetEnvironmentVariable(
@@ -388,6 +391,7 @@ public sealed class BackendManager : IAsyncDisposable
             {
                 ModelCatalog.Bonsai => BonsaiServe,
                 ModelCatalog.Qwen4 => Qwen4Serve,
+                ModelCatalog.MuseGlimmer => MuseServe,
                 ModelCatalog.Qwen38 => Qwen38Serve,
                 _ => null,
             };

@@ -1,11 +1,12 @@
 using System.Text.RegularExpressions;
+using ModelRouter.Configuration;
 using Xunit;
 
 namespace ModelRouter.Tests;
 
 public partial class ProfilesTests
 {
-    [GeneratedRegex(@"^(?<slots>[0-9]+)x(?<window>[0-9]+)k(?<vision>-vision)?$")]
+    [GeneratedRegex(@"^(?<slots>[0-9]+)x(?<window>[0-9]+)k(?<vision>-vision)?(?<video>-video)?$")]
     private static partial Regex TierGrammar();
 
     [Fact] public void EveryProfileHasTables()
@@ -44,9 +45,15 @@ public partial class ProfilesTests
             Assert.True(Profiles.Qwen4Files.ContainsKey(p), $"no file for {p}");
     }
 
-    [Fact] public void CatalogHas32ThreeSegmentIds()
+    [Fact] public void EveryMuseProfileHasFile()
     {
-        Assert.Equal(32, Profiles.ProfilesSet.Count);
+        foreach (var p in Profiles.MuseAll)
+            Assert.True(Profiles.MuseFiles.ContainsKey(p), $"no file for {p}");
+    }
+
+    [Fact] public void CatalogHas34ThreeSegmentIds()
+    {
+        Assert.Equal(34, Profiles.ProfilesSet.Count);
         foreach (var id in Profiles.ProfilesSet)
         {
             var parts = id.Split(':');
@@ -57,8 +64,9 @@ public partial class ProfilesTests
         }
     }
 
-    // The tier is the boot geometry: `<slots>x<window>k`, with `-vision` only on
-    // the tier that loads the encoder. Parsing it back must match the catalog.
+    // The tier is the boot geometry: `<slots>x<window>k`, with `-vision` or
+    // `-video` only on a tier that loads the encoder. A family whose every tier
+    // ships the encoder (muse-glimmer) keeps VisionDefault without a suffix.
     [Fact] public void TierGrammarMatchesGeometry()
     {
         var re = TierGrammar();
@@ -68,7 +76,11 @@ public partial class ProfilesTests
             Assert.True(m.Success, $"bad tier grammar: {spec.Id}");
             Assert.Equal(spec.Slots, int.Parse(m.Groups["slots"].Value));
             Assert.Equal(spec.Window, int.Parse(m.Groups["window"].Value) * 1024);
-            Assert.Equal(spec.VisionDefault, m.Groups["vision"].Success);
+            bool suffix = m.Groups["vision"].Success || m.Groups["video"].Success;
+            if (suffix)
+                Assert.True(spec.VisionDefault, $"suffix without VisionDefault: {spec.Id}");
+            else
+                Assert.Equal(spec.Family == ModelCatalog.MuseGlimmer, spec.VisionDefault);
         }
     }
 
@@ -79,7 +91,9 @@ public partial class ProfilesTests
         Assert.Equal(12, Profiles.Qwen4All.Count);
         Assert.Equal("qwen3.8", Profiles.Family("qwen3.8:IQ3_S-gsq-rco:1x96k"));
         Assert.Equal("bonsai-2.5", Profiles.Family("bonsai-2.5:PTQ1_0-mtp:4x128k"));
+        Assert.Equal(2, Profiles.MuseAll.Count);
         Assert.Equal("qwen4", Profiles.Family("qwen4:UD-IQ4_XS:2x128k"));
+        Assert.Equal("muse-glimmer", Profiles.Family("muse-glimmer:UD-Q4_K_XL:1x512k-video"));
         Assert.Null(Profiles.Family("gguf-range"));
     }
 
@@ -90,10 +104,25 @@ public partial class ProfilesTests
         Assert.Equal("serve.sh", Profiles.Launcher("qwen4:UD-IQ4_XS:2x128k"));
     }
 
+    [Fact] public void MuseFamilyTiers()
+    {
+        Assert.Equal(524288, Profiles.Windows["muse-glimmer:UD-Q4_K_XL:1x512k-video"]);
+        Assert.Equal(262144, Profiles.Windows["muse-glimmer:UD-Q4_K_XL:1x256k"]);
+        Assert.Equal(1, Profiles.Slots["muse-glimmer:UD-Q4_K_XL:1x512k-video"]);
+        Assert.Equal("none", Profiles.ById["muse-glimmer:UD-Q4_K_XL:1x512k-video"].Spec);
+        Assert.Equal("draft-dflash2:nmax=15", Profiles.ById["muse-glimmer:UD-Q4_K_XL:1x256k"].Spec);
+        // distinct slot keys: one tier drafts, the other must not restore it
+        Assert.NotEqual(Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x256k", true),
+                        Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x512k-video", true));
+    }
+
     [Fact] public void VisionDefaultOnlyVisionTiers()
     {
         Assert.True(Profiles.IsVisionDefault("qwen3.8:IQ3_S-gsq-rco:1x64k-vision"));
         Assert.True(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x64k-vision"));
+        // Muse has no text-only tier: the encoder is not optional.
+        Assert.True(Profiles.IsVisionDefault("muse-glimmer:UD-Q4_K_XL:1x256k"));
+        Assert.True(Profiles.IsVisionDefault("muse-glimmer:UD-Q4_K_XL:1x512k-video"));
         Assert.False(Profiles.IsVisionDefault("qwen3.8:IQ3_S-gsq-rco:1x96k"));
         Assert.False(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x256k"));
     }

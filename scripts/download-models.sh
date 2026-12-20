@@ -7,15 +7,17 @@
 # Downloads resume with curl -C -, so re-running after an interruption is safe.
 #
 # Usage:
-#   scripts/download-models.sh [qwen38|bonsai|qwen4|gsq|all]
+#   scripts/download-models.sh [qwen38|bonsai|qwen4|gsq|muse|all]
 #
 #   qwen38        IQ3_S base + MTP + mmproj            (~24 GB)
 #   bonsai        Bonsai 2.5 27B PTQ1_0 + mmproj       (~6.9 GB, ternary)
 #   qwen4         Qwen4 IQ4_XS + IQ3_XXS + mmproj      (~50 GB, Engram shared)
 #   gsq           Qwen4 GSQ-RCO IQ3_XXS + ngram Q8_0   (~37 GB, Strata)
-#   all           qwen38 + bonsai + qwen4 + gsq (default)
+#   muse          Muse Glimmer 1.5 30B UD-Q4_K_XL +
+#                 dflash Q4_K_M + mmproj Q4_K_M        (~19.2 GB, image + video)
+#   all           qwen38 + bonsai + qwen4 + gsq + muse (default)
 #
-# Disk needed for `all`: ~118 GB.
+# Disk needed for `all`: ~137 GB.
 # `gsq` is the Strata build: its second file is the n-gram table, linked as
 # <quant>-00002-of-00002.gguf; the launcher stages that name as the PLE table.
 # Artifacts live under MODEL_ROUTER_MODELS_DIR, which defaults to
@@ -30,6 +32,7 @@ models_dir="${MODEL_ROUTER_MODELS_DIR:-${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOM
 qwen38_dir="$models_dir/Qwen3.8-27B/IQ3_S-gsq-rco"
 bonsai_dir="$models_dir/Bonsai-2.5-27B/PTQ1_0-mtp"
 qwen4_dir="$models_dir/Qwen4-35B-A3B"
+muse_dir="$models_dir/Muse-Glimmer-1.5-30B/UD-Q4_K_XL"
 
 usable_sha() {  # usable_sha <path> -> hex digest, or empty
   sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1
@@ -183,17 +186,38 @@ get_gsq() {
   printf '    ok: n-gram table linked as part 2/2\n'
 }
 
+get_muse() {
+  # One Unsloth repo holds the UD quants, the dflash2 drafter and the mmproj.
+  # Both tiers share the weights; the drafter serves the general 1x256k tier
+  # and the 1x512k-video tier boots without it. The mmproj is mandatory: every
+  # Muse tier is multimodal (image and video), there is no text-only tier.
+  local repo="https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/main"
+  fetch "$repo/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \
+    "$muse_dir/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \
+    "Muse Glimmer 1.5 30B UD-Q4_K_XL body (~14.6 GiB)" \
+    15686273120 638bff03d01a73b9a6efb869f8044e629f42664e947d1fc41956cdc192d584fa
+  fetch "$repo/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" \
+    "$muse_dir/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" \
+    "Muse Glimmer dflash2 drafter Q4_K_M (~1.75 GiB)" \
+    1883987232 06617fd223cfaaa9ced6eb06d926a63e28b91f3ddfe9601de39933203f0e4be9
+  fetch "$repo/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" \
+    "$muse_dir/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf" \
+    "Muse Glimmer mmproj Q4_K_M, image + video (~1.55 GiB)" \
+    1664293824 117d56155de6e58119cc05d29ec1a7a9870c27430ec519648c3323bd3179a629
+}
+
 what="${1:-all}"
 case "$what" in
   qwen38)        get_qwen38 ;;
   bonsai)        get_bonsai ;;
   qwen4)         get_qwen4 ;;
   gsq)           get_gsq ;;
-  all)           get_qwen38; get_bonsai; get_qwen4; get_gsq ;;
+  muse)          get_muse ;;
+  all)           get_qwen38; get_bonsai; get_qwen4; get_gsq; get_muse ;;
   -h|--help)     sed -n '2,22p' "$0"; exit 0 ;;
-  *) printf 'Unknown target: %s (want qwen38|bonsai|qwen4|gsq|all)\n' "$what" >&2
+  *) printf 'Unknown target: %s (want qwen38|bonsai|qwen4|gsq|muse|all)\n' "$what" >&2
      exit 1 ;;
 esac
 
 printf '\nArtifacts:\n'
-du -sh -- "$qwen38_dir" "$bonsai_dir" "$qwen4_dir" 2>/dev/null || true
+du -sh -- "$qwen38_dir" "$bonsai_dir" "$qwen4_dir" "$muse_dir" 2>/dev/null || true

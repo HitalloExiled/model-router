@@ -186,6 +186,19 @@ if command -v docker >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2
   # Image and video are the reason the family exists: the encoder is default.
   grep -q -- '--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
 
+  # 2x128k: same KV pool as 1x256k, split into two per-slot arenas, drafter on.
+  runm --profile muse-glimmer:UD-Q4_K_XL:2x128k --estimate | grep -qE '~[0-9]+ MiB'
+  out="$(runm --profile muse-glimmer:UD-Q4_K_XL:2x128k --dry-run)"
+  grep -q -- '-c 262144' <<<"$out"
+  grep -q -- '--parallel 2' <<<"$out"
+  grep -q -- '--no-kv-unified' <<<"$out"
+  grep -q -- '--spec-type draft-dflash2' <<<"$out"
+  grep -q -- '-md /models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
+  grep -q -- '--top-k 64' <<<"$out"
+  grep -q -- '--mmproj /models/mmproj-Muse-Glimmer-1.5-30B-Q4_K_M.gguf' <<<"$out"
+  grep -q -- '--slot-save-path /slot-cache' <<<"$out"
+  [[ "$km" != "$(slot_key --profile muse-glimmer:UD-Q4_K_XL:2x128k --slot-key)" ]]
+
   out="$(runm --profile muse-glimmer:UD-Q4_K_XL:1x256k --mmproj off --dry-run)"
   ! grep -q -- '--mmproj' <<<"$out"
 fi

@@ -287,13 +287,20 @@ the short-prompt figure: IQ4_XS 2×128K decodes ~84 t/s after a 120K prefill.
 `launchers/llama.cpp/serve.sh` boots **Muse Glimmer 1.5 30B** (Meta, Apache
 2.0, dense multimodal text/image/video→text). Every tier loads the Q4_K_M
 encoder: there is no text-only tier, because image and video are the reason
-the family exists. The 14.6 GiB UD-Q4_K_XL body is shared by both tiers; the
-dflash2 drafter (1.75 GiB file) is used by the general tier only.
+the family exists. The 14.6 GiB UD-Q4_K_XL body is shared by all three tiers;
+the dflash2 drafter (1.75 GiB file) is dropped only by the video tier.
 
 | catalog id | slots × ctx | KV | drafter | measured |
 |---|---|---|---|---|
 | `muse-glimmer:UD-Q4_K_XL:1x256k` | 1 × 256K | q4_0 | dflash2 n=15 | 20,413 MiB, 129 t/s decode (47–48 without) |
+| `muse-glimmer:UD-Q4_K_XL:2x128k` | 2 × 128K | q4_0 | dflash2 n=15 | same KV pool as 1x256k; two concurrent sessions |
 | `muse-glimmer:UD-Q4_K_XL:1x512k-video` | 1 × 512K | q4_0 | none | 21,300 MiB, 48 t/s decode |
+
+`2x128k` splits the 262,144-token KV pool of `1x256k` into two per-slot
+arenas (`--no-kv-unified`, the same pattern as qwen3.8 `2x128k`): two agent
+sessions at 128K each, at the same VRAM cost. One 5-minute 720p clip (~78k
+tokens) still fits a slot; two clips in the same request do not, so the
+`-video` tier remains the one for that case.
 
 The video tier trades the drafter's ~2.6 GiB for ViT prefill headroom: the
 video path is prefill-bound and measured no gain from drafting. 512K holds two

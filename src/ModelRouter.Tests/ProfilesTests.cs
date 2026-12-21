@@ -51,9 +51,9 @@ public partial class ProfilesTests
             Assert.True(Profiles.MuseFiles.ContainsKey(p), $"no file for {p}");
     }
 
-    [Fact] public void CatalogHas34ThreeSegmentIds()
+    [Fact] public void CatalogHas35ThreeSegmentIds()
     {
-        Assert.Equal(34, Profiles.ProfilesSet.Count);
+        Assert.Equal(35, Profiles.ProfilesSet.Count);
         foreach (var id in Profiles.ProfilesSet)
         {
             var parts = id.Split(':');
@@ -91,7 +91,7 @@ public partial class ProfilesTests
         Assert.Equal(12, Profiles.Qwen4All.Count);
         Assert.Equal("qwen3.8", Profiles.Family("qwen3.8:IQ3_S-gsq-rco:1x96k"));
         Assert.Equal("bonsai-2.5", Profiles.Family("bonsai-2.5:PTQ1_0-mtp:4x128k"));
-        Assert.Equal(2, Profiles.MuseAll.Count);
+        Assert.Equal(3, Profiles.MuseAll.Count);
         Assert.Equal("qwen4", Profiles.Family("qwen4:UD-IQ4_XS:2x128k"));
         Assert.Equal("muse-glimmer", Profiles.Family("muse-glimmer:UD-Q4_K_XL:1x512k-video"));
         Assert.Null(Profiles.Family("gguf-range"));
@@ -108,11 +108,21 @@ public partial class ProfilesTests
     {
         Assert.Equal(524288, Profiles.Windows["muse-glimmer:UD-Q4_K_XL:1x512k-video"]);
         Assert.Equal(262144, Profiles.Windows["muse-glimmer:UD-Q4_K_XL:1x256k"]);
+        Assert.Equal(131072, Profiles.Windows["muse-glimmer:UD-Q4_K_XL:2x128k"]);
         Assert.Equal(1, Profiles.Slots["muse-glimmer:UD-Q4_K_XL:1x512k-video"]);
+        Assert.Equal(1, Profiles.Slots["muse-glimmer:UD-Q4_K_XL:1x256k"]);
+        // Two sessions, same KV pool: the per-slot window is half the total.
+        Assert.Equal(2, Profiles.Slots["muse-glimmer:UD-Q4_K_XL:2x128k"]);
         Assert.Equal("none", Profiles.ById["muse-glimmer:UD-Q4_K_XL:1x512k-video"].Spec);
         Assert.Equal("draft-dflash2:nmax=15", Profiles.ById["muse-glimmer:UD-Q4_K_XL:1x256k"].Spec);
-        // distinct slot keys: one tier drafts, the other must not restore it
+        Assert.Equal("draft-dflash2:nmax=15", Profiles.ById["muse-glimmer:UD-Q4_K_XL:2x128k"].Spec);
+        // distinct slot keys: the video tier drafts differently and 2x128k
+        // splits the pool, so neither may restore another's dump
         Assert.NotEqual(Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x256k", true),
+                        Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x512k-video", true));
+        Assert.NotEqual(Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x256k", true),
+                        Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:2x128k", true));
+        Assert.NotEqual(Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:2x128k", true),
                         Profiles.SlotKey("muse-glimmer:UD-Q4_K_XL:1x512k-video", true));
     }
 
@@ -122,6 +132,7 @@ public partial class ProfilesTests
         Assert.True(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x64k-vision"));
         // Muse has no text-only tier: the encoder is not optional.
         Assert.True(Profiles.IsVisionDefault("muse-glimmer:UD-Q4_K_XL:1x256k"));
+        Assert.True(Profiles.IsVisionDefault("muse-glimmer:UD-Q4_K_XL:2x128k"));
         Assert.True(Profiles.IsVisionDefault("muse-glimmer:UD-Q4_K_XL:1x512k-video"));
         Assert.False(Profiles.IsVisionDefault("qwen3.8:IQ3_S-gsq-rco:1x96k"));
         Assert.False(Profiles.IsVisionDefault("bonsai-2.5:PTQ1_0-mtp:1x256k"));

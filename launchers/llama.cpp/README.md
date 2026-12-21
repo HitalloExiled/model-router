@@ -301,13 +301,22 @@ text-only tier.
 | model id | slots × ctx | KV | drafter | measured |
 |---|---|---|---|---|
 | `muse-glimmer:UD-Q4_K_XL:1x256k` | 1 × 262144 | q4_0 | dflash2 n=15 | 20,413 MiB, 129 t/s decode |
+| `muse-glimmer:UD-Q4_K_XL:2x128k` | 2 × 131072 | q4_0 | dflash2 n=15 | same KV pool as 1x256k, `--no-kv-unified` |
 | `muse-glimmer:UD-Q4_K_XL:1x512k-video` | 1 × 524288 | q4_0 | none | 21,300 MiB, 48 t/s decode |
+
+`2x128k` is the two-session geometry: the 262,144-token pool of `1x256k` is
+split into two per-slot arenas, so the launcher emits `--no-kv-unified` (the
+same branch qwen3.8 uses for `slots > 1`). Prompt sharing between slots is
+off in that mode; each session keeps its own KV. A single 5-minute 720p clip
+(~78k tokens) still fits a 128K slot, so it is also a video tier, but only
+one clip per request.
 
 Drafter: 256K goes from 47–48 t/s to 114–149 t/s (2.6–2.7×) for ~2.6 GiB.
 The video tier drops it deliberately: the ViT prefill dominates and the 1.75
 GiB buy headroom on a 24 GiB card with the desktop running. At 512K the
 drafter would put the tier at ~23.0 GiB and it still measured no gain on the
-video path. Both tiers share the weights file; the tier picks the geometry.
+video path. All three tiers share the weights file; the tier picks the
+geometry.
 
 ### Media: image and video
 
@@ -378,8 +387,8 @@ scripts/download-models.sh muse   # 3 files, ~19.2 GB, into
 ```
 
 All three files carry a size and SHA-256 in the script. The weights are shared
-by both tiers; the drafter is unused by `1x512k-video` but is downloaded because
-the general tier needs it.
+by all three tiers; the drafter is unused by `1x512k-video` but is downloaded
+because the general tiers need it.
 
 The opt-in GSQ quant is not in that script yet. From
 `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` fetch the body

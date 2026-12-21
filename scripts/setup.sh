@@ -265,6 +265,7 @@ echo "  local/bonsai-2.5:PTQ1_0-mtp:{1x256k,2x256k,2x200k,3x256k,3x200k,2x128k,4
 echo "  local/qwen4:UD-IQ4_XS:2x128k   (default)"
 echo "  local/qwen4:UD-IQ3_XXS:{1x128k,1x200k,1x256k}"
 echo "  local/qwen4:GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,2x256k,3x128k,4x128k}  (opt-in)"
+echo "  local/muse-glimmer:UD-Q4_K_XL:{1x256k,2x128k,1x512k-video}  (vision + video)"
 echo
 echo "Run in the foreground (debugging, no systemd):"
 echo "  ${ROOT_DIR}/scripts/run-router.sh"

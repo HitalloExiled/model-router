@@ -38,7 +38,7 @@ public static class Profiles
         ModelCatalog.All.Where(s => s.Family == ModelCatalog.MuseGlimmer)
             .ToDictionary(s => s.Id, s => s.WeightsFile, StringComparer.Ordinal);
 
-    // Every routed model (34). LlamaAll is the same set: all families run
+    // Every routed model (35). LlamaAll is the same set: all families run
     // llama.cpp builds and none gets an injected reasoning budget.
     public static readonly IReadOnlyCollection<string> ProfilesSet =
         ModelCatalog.All.Select(s => s.Id).ToArray();

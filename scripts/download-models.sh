@@ -188,9 +188,9 @@ get_gsq() {
 
 get_muse() {
   # One Unsloth repo holds the UD quants, the dflash2 drafter and the mmproj.
-  # Both tiers share the weights; the drafter serves the general 1x256k tier
-  # and the 1x512k-video tier boots without it. The mmproj is mandatory: every
-  # Muse tier is multimodal (image and video), there is no text-only tier.
+  # Both tiers share the weights; the drafter serves the general 1x256k/2x128k
+  # tiers and the 1x512k-video tier boots without it. The mmproj is mandatory:
+  # every Muse tier is multimodal (image and video), there is no text-only tier.
   local repo="https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF/resolve/main"
   fetch "$repo/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \
     "$muse_dir/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf" \

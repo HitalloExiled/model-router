@@ -26,9 +26,11 @@
 #            UD-IQ3_XXS:{1x128k,1x200k,1x256k},
 #            GSQ-RCO-IQ3_XXS:{1x256k,1x384k,1x512k,2x128k,2x192k,2x256k,3x128k,4x128k}.
 #            Engram shard stays in host RAM; MTP head is embedded.
-#   muse-glimmer: UD-Q4_K_XL:{1x256k,1x512k-video}. Dense 30B with the Q4_K_M
-#            mmproj always loaded (image and video). 1x256k drafts with the
-#            dflash2 drafter; 1x512k-video drops it to keep ViT prefill headroom.
+#   muse-glimmer: UD-Q4_K_XL:{1x256k,2x128k,1x512k-video}. Dense 30B with the
+#            Q4_K_M mmproj always loaded (image and video). 1x256k/2x128k draft
+#            with the dflash2 drafter; 1x512k-video drops it to keep ViT prefill
+#            headroom. 2x128k is the two-session geometry: same total KV as
+#            1x256k (262144), one 5-min 720p clip still fits one slot.
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model, 3 insufficient VRAM.
 set -euo pipefail
@@ -88,8 +90,9 @@ Measured on the RTX 4090. qwen3.8: q4_0/q8_0 KV calibrated; qwen4: IQ4_XS
 2x128K ~21.8 GB used / 2.4 GiB free, 144 t/s short decode; IQ3_XXS 128/200/256K
 ~20.9/21.9/22.5 GB, 187/183/135 t/s; GSQ-RCO 2x128K 19.2 GiB used / 4.8 GiB
 free, 4x128K 22.5 GiB used / ~1.4 GiB free. 5x128K and 4x160K do not load.
-muse-glimmer: 1x256k 20.4 GiB with the drafter (129 t/s), 1x512k-video 21.3 GiB
-without it (48 t/s, room for the ViT prefill). mmproj Q4_K_M is on in both.
+muse-glimmer: 1x256k and 2x128k 20.4 GiB with the drafter (129 t/s), 1x512k-video
+21.3 GiB without it (48 t/s, room for the ViT prefill). mmproj Q4_K_M is on in
+all three. 2x128k has the same KV pool as 1x256k.
 USAGE
 }
 
@@ -140,7 +143,7 @@ normalize_profile() {
       esac ;;
     muse-glimmer)
       case "$v:$t" in
-        UD-Q4_K_XL:1x256k|UD-Q4_K_XL:1x512k-video) ;;
+        UD-Q4_K_XL:1x256k|UD-Q4_K_XL:2x128k|UD-Q4_K_XL:1x512k-video) ;;
         *) printf "error: unknown muse-glimmer variant:tier '%s:%s'\n" "$v" "$t" >&2; exit 1 ;;
       esac ;;
     *) printf "error: family '%s' is not served by llama.cpp (want qwen3.8 | qwen4 | muse-glimmer)\n" "$f" >&2; exit 1 ;;
@@ -290,6 +293,14 @@ case "$family" in
         ctx=262144; kv_type="q4_0"; default_slots=1
         spec=(--spec-type draft-dflash2 --spec-draft-n-max 15)
         profile_label="muse-glimmer UD-Q4_K_XL, 256K ctx, q4_0 KV, dflash2 n=15, mmproj";;
+      2x128k)
+        # Same KV pool as 1x256k split into two arenas (the <family> != qwen4
+        # branch below emits --no-kv-unified): two concurrent sessions, 128K
+        # each, and one 5-min 720p clip (78k tokens) still fits a slot.
+        file_name="Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
+        ctx=262144; kv_type="q4_0"; default_slots=2
+        spec=(--spec-type draft-dflash2 --spec-draft-n-max 15)
+        profile_label="muse-glimmer UD-Q4_K_XL, 2x128K slots, q4_0 KV, dflash2 n=15, mmproj";;
       1x512k-video)
         file_name="Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"
         ctx=524288; kv_type="q4_0"; default_slots=1

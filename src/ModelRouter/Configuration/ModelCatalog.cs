@@ -68,12 +68,12 @@ public static class ModelCatalog
 
     // Muse carries the mmproj encoder on every tier: image and video are not
     // optional, so VisionDefault is true in both rows.
-    private static ModelSpec Muse(string tier, int window, int speed, string spec) =>
+    private static ModelSpec Muse(string tier, int window, int slots, int speed, string spec) =>
         new(MuseGlimmer, MuseVariant, tier, "Muse-Glimmer-1.5-30B", "serve.sh",
-            MuseWeights, window, 1, speed, "q4_0", spec,
+            MuseWeights, window, slots, speed, "q4_0", spec,
             false, true, 0, 0, "llama.cpp");
 
-    // The 34 routed models. Every measured qwen4 GSQ geometry that boots is
+    // The 35 routed models. Every measured qwen4 GSQ geometry that boots is
     // exposed: 5x128k and 4x160k need 655,360 KV tokens and fail to allocate
     // compute buffers at load, so they stay out of the catalog. The ceiling is
     // 524,288 total KV tokens (1x512k, 2x256k and 4x128k).
@@ -139,8 +139,12 @@ public static class ModelCatalog
         // mmproj loaded: 129 t/s decode (dflash2 draft) at 256K and 48 t/s
         // without at 512K. The video tier drops the drafter because a clip costs
         // prefill (119 s for a 5-minute 720p clip), not decode.
-        Muse("1x256k", 262144, 129, "draft-dflash2:nmax=15"),
-        Muse("1x512k-video", 524288, 48, "none"),
+        Muse("1x256k", 262144, 1, 129, "draft-dflash2:nmax=15"),
+        // Two-session geometry: same KV pool as 1x256k (262144) split into two
+        // 128K arenas, drafter kept. Speed is the 1x256k single-slot rate until
+        // a two-slot run is measured.
+        Muse("2x128k", 131072, 2, 129, "draft-dflash2:nmax=15"),
+        Muse("1x512k-video", 524288, 1, 48, "none"),
     ];
 
     public static readonly IReadOnlyDictionary<string, ModelSpec> ById =

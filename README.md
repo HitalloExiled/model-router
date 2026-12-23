@@ -330,11 +330,13 @@ Gemini-compatible bridge for harnesses whose video gate only accepts a
 - OpenCode 2.6.7 attaches video only when the model declares video capability
   on a `generate-content` API route, so `opencode.jsonc` has an additive
   `local-video` provider using `aisdk:@ai-sdk/google` with baseURL
-  `http://127.0.0.1:18090/v1beta` and apiKey `local`. It lists the same three
-  `muse-glimmer` ids with `capabilities.input: ["text", "image", "video"]`,
+  `http://127.0.0.1:18090/v1beta` and apiKey `local`. It lists only the video
+  tier `muse-glimmer:UD-Q4_K_XL:1x512k-video` with
+  `capabilities.input: ["text", "image", "video"]`,
   `capabilities.output: ["text"]` and `thinkingConfig` variants mapped to
   `reasoning_effort` (`low` is the default for video). Full model references
-  are `local-video/muse-glimmer:UD-Q4_K_XL:<tier>`. The existing `local`
+  are `local-video/muse-glimmer:UD-Q4_K_XL:1x512k-video`; the 256K/2x128K
+  tiers stay image/text under the `local` provider. The existing `local`
   provider stays unchanged; `sync-opencode-sbx-local.sh` mirrors both
   providers to the sandbox with reachable baseURLs.
 - Multi-clip video needs `local-video/muse-glimmer:UD-Q4_K_XL:1x512k-video`

@@ -39,7 +39,8 @@ public sealed class RelayService
     }
 
     public async Task RelayAsync(HttpContext ctx, string method, string path,
-        string? profile, bool wantMmproj, byte[]? body, bool retryable, string? effort = null)
+        string? profile, bool wantMmproj, byte[]? body, bool retryable, string? effort = null,
+        RelayHandlers? handlers = null)
     {
         long rid = Interlocked.Increment(ref _seq);
         var clock = Stopwatch.StartNew();
@@ -73,12 +74,17 @@ public sealed class RelayService
             ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             ctx.Response.Headers.RetryAfter = "30";
             ctx.Response.ContentType = "application/json";
-            var error = new JsonObject
+            string fightMessage = $"model fighting: another session is using "
+                + $"{start.BlockerProfile}; retry shortly";
+            if (handlers?.LocalError is { } fightError)
             {
-                ["error"] = $"model fighting: another session is using "
-                    + $"{start.BlockerProfile}; retry shortly",
-            };
-            await ctx.Response.WriteAsync(error.ToJsonString(JsonOptions));
+                await fightError(ctx, StatusCodes.Status503ServiceUnavailable, fightMessage);
+            }
+            else
+            {
+                var error = new JsonObject { ["error"] = fightMessage };
+                await ctx.Response.WriteAsync(error.ToJsonString(JsonOptions));
+            }
             Log($"[req {rid}] done status=503 engine={_backend.Engine} "
                 + $"dur={clock.Elapsed.TotalSeconds:F1}s");
             return;
@@ -105,7 +111,20 @@ public sealed class RelayService
                         "{\"error\": \"host memory is below the floor: the backend was unloaded; retry shortly\"}",
                     _ => $"{{\"error\": \"backend profile {pj} failed to start\"}}",
                 };
-                await ctx.Response.WriteAsync(error);
+                if (handlers?.LocalError is { } beginError)
+                {
+                    string message = begin switch
+                    {
+                        BeginStatus.Busy => "backend busy: the running tier is still serving",
+                        BeginStatus.LowMemory => "host memory is below the floor: the backend was unloaded; retry shortly",
+                        _ => $"backend profile {pj} failed to start",
+                    };
+                    await beginError(ctx, code, message);
+                }
+                else
+                {
+                    await ctx.Response.WriteAsync(error);
+                }
                 Log($"[req {rid}] done status={code} engine={_backend.Engine} "
                     + $"dur={clock.Elapsed.TotalSeconds:F1}s");
                 return;
@@ -131,7 +150,7 @@ public sealed class RelayService
                 // slot prefills. Parsing is best effort; a bad body must not fail it.
                 if (decoded is not null && body is not null)
                     await _backend.AdmitPrefillAsync(decoded, body, profile);
-                await _forwarder.ForwardAsync(ctx, method, path, body, retryable, bearer);
+                await _forwarder.ForwardAsync(ctx, method, path, body, retryable, bearer, handlers);
             }
             catch (Exception ex)
             {
@@ -140,7 +159,10 @@ public sealed class RelayService
                 {
                     ctx.Response.StatusCode = 502;
                     ctx.Response.ContentType = "application/json";
-                    await ctx.Response.WriteAsync("{\"error\": \"backend error\"}");
+                    if (handlers?.LocalError is { } relayError)
+                        await relayError(ctx, 502, "backend error");
+                    else
+                        await ctx.Response.WriteAsync("{\"error\": \"backend error\"}");
                 }
                 catch { }
             }

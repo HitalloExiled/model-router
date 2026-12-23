@@ -317,10 +317,32 @@ build, and `--image-max-tokens` does not apply to video. Use
 budget thinking and return empty content.
 
 The router accepts `video_url`/`input_video` through `/v1/chat/completions`
-(`Media.Has` turns the encoder on for the same tier). OpenCode 2.6.4 cannot
-attach video to a local provider — it requires a `generate-content` route and
-a `video` capability it never discovers — so video is a router/API feature
-today; inside OpenCode the family is image-only.
+(`Media.Has` turns the encoder on for the same tier) and exposes a
+Gemini-compatible bridge for harnesses whose video gate only accepts a
+`generate-content` route:
+
+- `POST /v1beta/models/{model}:generateContent` and
+  `POST /v1beta/models/{model}:streamGenerateContent` (also under `/v1/models/`)
+  translate Gemini `contents`/`inlineData`/`fileData`, tools, system
+  instructions, usage and thinking config to and from the internal
+  `/v1/chat/completions` path. The model id is unchanged; the bridge only
+  translates the protocol and always runs against the local engines.
+- OpenCode 2.6.7 attaches video only when the model declares video capability
+  on a `generate-content` API route, so `opencode.jsonc` has an additive
+  `local-video` provider using `aisdk:@ai-sdk/google` with baseURL
+  `http://127.0.0.1:18090/v1beta` and apiKey `local`. It lists the same three
+  `muse-glimmer` ids with `capabilities.input: ["text", "image", "video"]`,
+  `capabilities.output: ["text"]` and `thinkingConfig` variants mapped to
+  `reasoning_effort` (`low` is the default for video). Full model references
+  are `local-video/muse-glimmer:UD-Q4_K_XL:<tier>`. The existing `local`
+  provider stays unchanged; `sync-opencode-sbx-local.sh` mirrors both
+  providers to the sandbox with reachable baseURLs.
+- Multi-clip video needs `local-video/muse-glimmer:UD-Q4_K_XL:1x512k-video`
+  (two 5-minute 720p clips fit in 512K; the 256K/2x128K tiers hold one).
+  There is still no audio, media must arrive as base64 data or a real HTTP
+  URL, and the OpenCode pruning budget caps a request at roughly two clips
+  (~22 MiB encoded). Keep `thinkingLevel`/`reasoning_effort` at `low` for
+  video; `xhigh` can spend the budget thinking and return empty text.
 
 ## Inference engines
 

@@ -13,7 +13,13 @@ public sealed class ChatRequestProcessor
         byte[] body;
         try { body = await RequestBodyReader.ReadAsync(request); }
         catch { body = Array.Empty<byte>(); }
+        return Process(path, body);
+    }
 
+    // Also used for protocol-translated bodies (Gemini -> chat/completions):
+    // routing, effort and media detection only look at the OpenAI wire shape.
+    public ChatPlan Process(string path, byte[] body)
+    {
         string? profile = null;
         bool wantMmproj = false;
         string? effort = null;

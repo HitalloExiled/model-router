@@ -57,6 +57,16 @@ public static class RouterEndpoints
                 ctx,
                 ctx.RequestServices.GetRequiredService<ChatRequestProcessor>(),
                 ctx.RequestServices.GetRequiredService<RelayService>())));
+        app.MapPost("/v1beta/models/{**rest}", (RequestDelegate)(ctx =>
+            GeminiEndpoint.HandleAsync(
+                ctx,
+                ctx.RequestServices.GetRequiredService<ChatRequestProcessor>(),
+                ctx.RequestServices.GetRequiredService<RelayService>())));
+        app.MapPost("/v1/models/{**rest}", (RequestDelegate)(ctx =>
+            GeminiEndpoint.HandleAsync(
+                ctx,
+                ctx.RequestServices.GetRequiredService<ChatRequestProcessor>(),
+                ctx.RequestServices.GetRequiredService<RelayService>())));
 
         app.MapMethods("/{**path}", ReadMethods, (RequestDelegate)(ctx =>
             ProxyEndpoint.ProxyAsync(

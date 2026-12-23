@@ -9,7 +9,7 @@ public sealed class UpstreamForwarder
     public UpstreamForwarder(HttpClient http) => _http = http;
 
     public async Task ForwardAsync(HttpContext ctx, string method, string path, byte[]? body,
-        bool retryable, string? bearer = null)
+        bool retryable, string? bearer = null, RelayHandlers? handlers = null)
     {
         var ct = ctx.RequestAborted;
         for (int attempt = 0; attempt <= RouterDefaults.MaxRetries; attempt++)
@@ -55,9 +55,7 @@ public sealed class UpstreamForwarder
             catch (Exception ex)
             {
                 Console.WriteLine($"[relay] forward failed: {ex}");
-                ctx.Response.StatusCode = 502;
-                ctx.Response.ContentType = "application/json";
-                await ctx.Response.WriteAsync("{\"error\": \"cannot connect to backend\"}");
+                await WriteLocalErrorAsync(ctx, handlers, 502, "cannot connect to backend");
                 return;
             }
 
@@ -65,7 +63,10 @@ public sealed class UpstreamForwarder
             {
                 if ((int)resp.StatusCode == 200)
                 {
-                    await ResponseStreamer.CopyAsync(ctx, resp, ct);
+                    if (handlers?.Success is { } success)
+                        await success(ctx, resp, ct);
+                    else
+                        await ResponseStreamer.CopyAsync(ctx, resp, ct);
                     return;
                 }
 
@@ -74,6 +75,12 @@ public sealed class UpstreamForwarder
                 {
                     await Task.Delay(RetryPolicy.Wait(attempt), ct);
                     continue;
+                }
+
+                if (handlers?.UpstreamError is { } upstreamError)
+                {
+                    await upstreamError(ctx, (int)resp.StatusCode, errBody, ct);
+                    return;
                 }
 
                 string ctype = resp.Headers.TryGetValues("Content-Type", out var ctv) ? ctv.First() : "application/octet-stream";
@@ -85,8 +92,19 @@ public sealed class UpstreamForwarder
             }
         }
 
-        ctx.Response.StatusCode = 502;
+        await WriteLocalErrorAsync(ctx, handlers, 502, "backend error");
+    }
+
+    private static async Task WriteLocalErrorAsync(HttpContext ctx, RelayHandlers? handlers,
+        int status, string message)
+    {
+        ctx.Response.StatusCode = status;
         ctx.Response.ContentType = "application/json";
-        await ctx.Response.WriteAsync("{\"error\": \"backend error\"}");
+        if (handlers?.LocalError is { } localError)
+        {
+            await localError(ctx, status, message);
+            return;
+        }
+        await ctx.Response.WriteAsync($"{{\"error\": \"{message}\"}}");
     }
 }

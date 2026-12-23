@@ -370,9 +370,29 @@ when the engine is not used; the image itself is
 `docker image rm ghcr.io/niko1221/strata:0.2.40-cuda13`.
 
 To roll the Strata engine back to the previous pin while keeping
-`engine=strata`, set `MODEL_ROUTER_STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.31-cuda13`
-(the image is still local), restore the pre-upgrade backup of
-`state/strata/launch/*`, `config/strata/launch-presets/*` and
-`config/strata/profiles/launch-*`, and let the entrypoint re-prepare from the
-local files (no download). Slot dumps of 1-slot tiers invalidate by themselves
-because the slot key includes the image build id.
+`engine=strata`, use the local `ghcr.io/niko1221/strata:0.2.31-cuda13` image
+(digest `3cd8edf30584…`, q4_lite engine `0.1.79`). Either set
+`MODEL_ROUTER_STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.31-cuda13` in the
+service environment (or repin `DefaultStrataImage` and `serve.sh` and
+publish; `publish.old` next to `publish` is the pre-upgrade binary), then
+stop the resident backend, restore the pre-upgrade backup, and restart the
+router:
+
+```bash
+DATA=/home/rafael.franca/Drives/Files/Programs/Linux/model-router/data/strata
+BACKUP="$DATA/backup-20261223-strata-0.2.31"
+curl -s -X POST http://127.0.0.1:18090/admin/backend/stop
+cp -a "$BACKUP/state-launch/." "$DATA/state/strata/launch/"
+cp -a "$BACKUP/launch-presets/." "$DATA/config/strata/launch-presets/"
+cp -a "$BACKUP/profiles/." "$DATA/config/strata/profiles/"
+# restart model-router.net.service, then trigger a request
+```
+
+The backup (44 files in `state-launch/` including the 12 tier sidecars,
+16 `launch-presets/`, 16 `profiles/`) restores the 0.2.31 configs/sidecars;
+the first boot of each tier goes through the entrypoint and re-prepares from
+the local GGUF files (no download, `HF_HUB_OFFLINE=1`). Verified 2026-12-23:
+the 0.2.31 image is still local, the backup is complete, `publish.old` is
+present, and a `MODEL_ROUTER_STRATA_IMAGE=…0.2.31-cuda13` dry-run emits the
+0.2.31 image and entrypoint boot. Slot dumps of 1-slot tiers invalidate by
+themselves because the slot key includes the image build id.

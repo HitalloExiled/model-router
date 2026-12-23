@@ -1,7 +1,8 @@
 # strata
 
 `serve.sh` launcher for the optional **Strata** engine
-(`ghcr.io/niko1221/strata:0.2.31-cuda13`) on the RTX 4090. It is selected by
+(`ghcr.io/niko1221/strata:0.2.40-cuda13`; main engine 0.1.91, Qwen4 GGUF
+route on the q4_lite shape engine 0.1.89) on the RTX 4090. It is selected by
 `MODEL_ROUTER_INFERENCE_ENGINE=strata`; the default stays `llama.cpp`. The
 model ids do not change: a tier is still `<family>:<variant>:<tier>` and
 `opencode.jsonc` is untouched.
@@ -16,18 +17,58 @@ model ids do not change: a tier is still `<family>:<variant>:<tier>` and
 Run `./check.sh` to validate without pulling the image, touching the GPU
 or downloading weights.
 
-## What actually runs (measured 2026-12-09, Strata 0.2.29-cuda13)
+## What actually runs (measured 2026-12-09; qwen4 re-validated 2026-12-23 on 0.2.40-cuda13)
 
 Only the Qwen4 quants boot:
 
 | model id | Strata result |
 |---|---|
 | `qwen4:UD-IQ3_XXS:*` | boots; 1x128k / 1x200k / 1x256k |
-| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV, ~51 s boot); above 262,144 total the engine warns that no rope scaling is active |
+| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; 2x192k and 2x256k (524,288 total KV ceiling) text **and** vision booted 0.2.40 with request 200 on 2026-12-23; above 262,144 total the engine warns that no rope scaling is active |
 | `qwen4:UD-IQ4_XS:2x128k` | not measured here; same architecture, expected to boot |
 | `qwen3.8:IQ3_S-gsq-rco:*` | **fails fast**: the image does not know this family/variant (exit 4 after mapping) |
 | `bonsai-2.5:PTQ1_0-mtp:*` | **fails fast**: the image does not know this variant (exit 4 after mapping) |
 | `muse-glimmer:UD-Q4_K_XL:*` | **fails fast**: refused by the launcher itself (exit 4 before the model gates); Strata has no multimodal projector |
+
+Strata 0.2.40 ships the main engine `0.1.91` and a `q4_lite` shape engine
+`0.1.89`. The Qwen4 GGUF route still uses `exe = component:strata-q4-lite` /
+`arch = qwen4exp_q4_lite` and runs the `strata` binary from
+`shapes/q4_lite/engine/0.1.89` — **not** the main `0.1.91` engine. Between the
+0.2.31 pin and 0.2.40 that component moved `0.1.79` → `0.1.89`. Because the
+image id changed, the first 0.2.40 boot of each tier goes through the
+entrypoint, refreshes the config preserving `user_args` and re-prepares from
+the local files (no download); the sidecar then records the new image and the
+tier is back on the fast path.
+
+## RTX 4090 (sm_89): `STRATA_VHEAD_BITPLANE=0` workaround (2026-12-23)
+
+Engine 0.1.89 defaults `STRATA_VHEAD_BITPLANE=1` on Ada: startup logs `exact
+bit-plane LM head enabled (Q6_K, +277.6 MiB VRAM; STRATA_VHEAD_BITPLANE=0
+disables)`. Upstream issue #10774 is a default-enabled head-bitplane bug on
+sm_89: sampled replies (`temperature > 0`) degenerate into token repetition
+after elastic/graph transitions (issue observed on 0.2.37 / engine 0.1.89).
+PR #10776 fixed it in 0.2.39 for the main engine 0.1.91, but the Qwen4 GGUF
+route in 0.2.40 still runs q4_lite 0.1.89.
+
+On 2026-12-23, after the 0.2.31 → 0.2.40 deploy, two concurrent
+`qwen4:GSQ-RCO-IQ3_XXS:2x256k` sessions emitted corrupted reasoning with
+severe token repetition (`NowNowNow...`, `TheTheThe...`), matching #10774.
+The workaround is in `serve.sh`: both docker shapes pass
+`-e STRATA_VHEAD_BITPLANE="${MODEL_ROUTER_STRATA_VHEAD_BITPLANE:-0}"`, so the
+bit-plane head is off by default and `MODEL_ROUTER_STRATA_VHEAD_BITPLANE=1`
+restores it. Set `MODEL_ROUTER_STRATA_VHEAD_BITPLANE=1` only after an engine
+with PR #10776 on the Qwen4 route (or after re-testing 0.1.89 on Ada).
+
+Verified live after restart (STRATA_VHEAD_BITPLANE=0 in `docker inspect`,
+startup has the native Q6_K head but no `exact bit-plane` line; free VRAM
+4,368 MiB vs 4,274 MiB before): two waves of 2 concurrent sampled requests
+(~37.6k/38.0k prompts, `temperature=0.85`, 700 tokens each) returned 200
+without repetition while exercising doorbell/zero-doorbell graph transitions
+and conversation cache park/restore; prefill 2.7–3.6 kt/s, decode ~202 t/s
+(batch), 116/324 drafts accepted, GPU peak 21,233 / 24,564 MiB, container
+peak 26.45 GiB docker-stats (cgroup ~30.5 GiB). This is a workaround, not a
+model/quantization problem; removing the `-e` or setting it to `1` brings the
+upstream bug back.
 
 There is no fixed support list in the router: a model is supported when Strata
 boots it and answers a smoke request. The launcher maps the image's fast
@@ -150,27 +191,73 @@ The engine's native slot API works on the fast path: `POST
 router saves before stopping the backend and restores after ready, keyed by
 `--slot-key` (engine + image + profile geometry + vision). Only **parallel=1**
 tiers are eligible: with batch slots Strata answers 501 (requests do not hold
-the FIFO and share the control lines) and the API addresses only slot 0, so
-2x/3x/4x tiers stay cold. A restored 7k-token conversation comes back with
-`cached=7019` and a ~14 ms prefill instead of a cold boot's re-prefill.
+the FIFO and share the control lines; still true in 0.2.40, issue #10452) and
+the API addresses only slot 0, so 2x/3x/4x tiers stay cold. A restored
+7k-token conversation comes back with `cached=7019` and a ~14 ms prefill
+instead of a cold boot's re-prefill.
 
 ## Measured performance (RTX 4090, GPU idle)
 
+Measured 2026-12-23 on 0.2.40-cuda13 (q4_lite 0.1.89, `STRATA_VHEAD_BITPLANE=0`,
+`PLE_IO=mmap`) unless noted. Method: unique synthetic 10k-token prompts, solo
+`temperature=0`, concurrent `temperature=0.85`; prefill/decode from the
+engine log / API usage.
+
 | tier | prefill | decode | notes |
 |---|---|---|---|
-| `qwen4:UD-IQ3_XXS:1x256k` | 4,479 t/s (110k in 24.6 s) | 202–218 t/s | prefix cache hit on a repeated 110k prompt: 0.17–0.27 s |
-| `qwen4:GSQ-RCO-IQ3_XXS:2x192k` | 3,949 t/s | 259 t/s solo, ~175 t/s with two concurrent requests | 384k total; no rope scaling is active past the trained 262,144, the engine warns |
-| `qwen4:GSQ-RCO-IQ3_XXS:2x256k` | 313–386 t/s | 169–191 t/s | 512k total (the measured ceiling), 51 s boot; same no-rope-scaling warning, each slot stays at the 256K trained window |
+| `qwen4:UD-IQ3_XXS:1x256k` | 4,479 t/s (110k in 24.6 s) | 202–218 t/s | 0.2.29 measurement, not re-measured in 0.2.40; prefix cache hit on a repeated 110k prompt: 0.17–0.27 s |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x192k` | 4,288 t/s solo (10,134 tok in 2.36 s); two concurrent unique 10k prompts: 4,726 / 3,216 t/s | 250 t/s solo (256 tok in 1.03 s); two concurrent: 205–240 t/s bursts, batch 6.28 ms/window avg 1.36 rows | 393,216 total; text+vision boot/request 200; first 0.2.40 boot 57 s, warm fast swap 15 s; no rope scaling past trained 262,144 (engine warns) |
+| `qwen4:GSQ-RCO-IQ3_XXS:2x256k` | 4,167 t/s solo (10,024 tok in 2.41 s); two concurrent unique 10k prompts: 4,377 / 2,960 t/s | 213 t/s solo (256 tok in 1.20 s); two concurrent: 191–277 t/s bursts, batch 6.51 ms/window avg 1.30 rows | 524,288 total (measured ceiling); text+vision boot/request 200; first 0.2.40 boot 54–57 s, warm text boot 12 s / warm swap 15 s; 501 on slot save with parallel=2; fits current limits (see below) |
 
-Switch cost after the fast path (2026-12-11): 12–18 s per boot (1x128k 12.1 s,
-1x256k 15.2–18.3 s); a first 2x128k boot was 61.9 s because it still had no
-config/sidecar and went through the entrypoint (the next one is fast). Before
-the fast path the same tiers took 45–62 s. A return to a 1-slot tier restores
-the KV instead of re-prefilling. Boot needs an otherwise idle card (~22 GiB
-free). With a llama.cpp backend
-resident (about 20 GiB used) Strata fails in prefill. The launcher's free-VRAM
-check is **advisory** (warn by default; `MODEL_ROUTER_STRATA_VRAM_STRICT=1`
-turns it into exit 3).
+Long-context validation (2026-12-23, 2x256k text, workaround active): two
+concurrent sampled requests with ~37.6k / 38.0k-token prompts and 700 generated
+tokens each, 2 waves: HTTP 200, no token repetition, prefill 2.7–3.6 kt/s,
+decode line ~202 t/s with 116/324 suffix drafts accepted, graph transitions
+and conversation cache park/restore exercised; peak 21,233 / 24,564 MiB GPU,
+26.45 GiB docker-stats / ~30.5 GiB cgroup.
+
+Boot/switch cost on 0.2.40: first boot of each tier with the new image (sidecar
+mismatch → entrypoint, local re-prepare, no download) **54–57 s** (`2x192k`
+text 57 s, `2x256k` text 14:01 first boot ~57 s / config refresh, `2x192k`
+vision 57 s, `2x256k` vision 54 s). Once the sidecar names 0.2.40 and the
+config is current, fast path cold boot is **12 s** (2x256k text) and warm tier
+swaps are **15 s** including the ~3 s stop (`2x256k vision → 2x192k text/vision`,
+`2x192k vision → 2x256k vision`). Earlier 0.2.29/0.2.31 fast boots were 12–18 s;
+before the fast path the same tiers took 45–62 s. A return to a 1-slot tier
+restores the KV instead of re-prefilling. Boot needs an otherwise idle card
+(~22 GiB free). With a llama.cpp backend resident (about 20 GiB used) Strata
+fails in prefill. The launcher's free-VRAM check is **advisory** (warn by
+default; `MODEL_ROUTER_STRATA_VRAM_STRICT=1` turns it into exit 3).
+
+### 2x192k / 2x256k limits on 0.2.40 (2026-12-23, no knobs changed)
+
+- **VRAM:** 2x256k text idle after boot shows **4,391 MiB free** (4,368–4,391
+  MiB; vision 4,451 MiB); 2x192k text **5,056–5,113 MiB free** (vision 5,095
+  MiB). `nvidia-smi` idle after 2x256k text: 19,734 used / 4,396 free of
+  24,564 MiB. Peak during the 2-slot workload: **21,233 used / 2,897 free**
+  (2x192k peak 20,985 / 3,144). `nvidia-smi` totals include driver/desktop
+  reservations; the engine's own free-VRAM line is the allocator view.
+- **Container/cgroup:** limits are 46 GiB (2x256k) and 44 GiB (2x192k).
+  2x256k text cgroup `memory.peak` **35,675 MiB** (37.4 GB / 46 GiB; anon
+  17.1 GB + file 20.1 GB incl. reclaimable page cache, shmem 10.1 GB); health
+  `container_memory_peak_mib` 35,675 and host `MemAvailable` ~24 GiB idle
+  after boot / 21.5–24 GiB after the benchmark requests. 2x192k health peak
+  **29,773 MiB** / 44 GiB
+  (2x192k vision boot peak 37,932 MiB / 44 GiB). 2x256k vision boot peak
+  **34,483 MiB** / 46 GiB. No OOM, no 503 from the memory guard, no unload.
+- **Slots/save:** `/slots` returns 2 entries (`id` 0/1, `n_ctx` 524288 on
+  2x256k) and `POST /slots/0?action=save` returns **501** (`slot save/restore
+  is not available with parallel requests`) as expected; router slot save is
+  skipped for parallel>1.
+- **Vision:** image request on 2x192k and 2x256k (text→vision swap, separate
+  `-vision` preset/config/sidecar, `VISION=on`, `mmproj-BF16.gguf`) returns
+  200 and correctly reads shapes/colors/`HELLO 42` from a 512×512 test PNG.
+  The Qwen4 `strata-vision` tower loads on CPU (`qwen3vl_merger`, 27 layers),
+  not as an elastic GPU sidecar in this path.
+- **Conclusion:** 2x256k (524,288 total KV) still fits the current limits on
+  0.2.40 without changing any memory knob: ~4.4 GiB VRAM headroom idle,
+  ~2.9 GiB at the observed workload peak, and ~10 GiB cgroup headroom at the
+  observed peak; host `MemAvailable` stays above the 8 GiB warn / 4 GiB floor.
 
 ## Memory ceiling (measured 2026-12-12)
 
@@ -280,4 +367,12 @@ loses 18 %. `direct` was rejected: worse than `mmap` at everything.
 Set `MODEL_ROUTER_INFERENCE_ENGINE=llama.cpp` (or unset it) and restart the
 router. Nothing on disk changes except `<data>/strata`, which can be deleted
 when the engine is not used; the image itself is
-`docker image rm ghcr.io/niko1221/strata:0.2.31-cuda13`.
+`docker image rm ghcr.io/niko1221/strata:0.2.40-cuda13`.
+
+To roll the Strata engine back to the previous pin while keeping
+`engine=strata`, set `MODEL_ROUTER_STRATA_IMAGE=ghcr.io/niko1221/strata:0.2.31-cuda13`
+(the image is still local), restore the pre-upgrade backup of
+`state/strata/launch/*`, `config/strata/launch-presets/*` and
+`config/strata/profiles/launch-*`, and let the entrypoint re-prepare from the
+local files (no download). Slot dumps of 1-slot tiers invalidate by themselves
+because the slot key includes the image build id.

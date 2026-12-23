@@ -129,7 +129,7 @@ grep -q -- ':/data:z' <<<"$out"
 # The engine's --help probe segfaults upstream (issue #7754); core=0 keeps the
 # 129 MB core dump out of systemd-coredump in both boot modes.
 grep -q -- '--ulimit core=0' <<<"$out"
-grep -q -- 'ghcr.io/niko1221/strata:0.2.31-cuda13' <<<"$out"
+grep -q -- 'ghcr.io/niko1221/strata:0.2.40-cuda13' <<<"$out"
 ! grep -qE 'curl|wget|hf download|huggingface-cli' <<<"$out"
 
 out="$(run --profile qwen4:GSQ-RCO-IQ3_XXS:2x192k --no-vram-check --dry-run)"
@@ -224,7 +224,7 @@ STUB_CONTAINER_EXISTS=0 STUB_RM_LOG="$rmlog" STUB_RUN_TEXT='not ready yet' \
 grep -qx 'rm -f model-router-strata' "$rmlog"
 STUB_RUN_TEXT='Serving on port 18093. Watch it: x' \
   run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check >/dev/null
-grep -qx 'ghcr.io/niko1221/strata:0.2.31-cuda13' "$sidecar"
+grep -qx 'ghcr.io/niko1221/strata:0.2.40-cuda13' "$sidecar"
 
 out="$(run --profile qwen4:UD-IQ3_XXS:1x256k --no-vram-check --dry-run)"
 grep -q -- '-m serve.server --engine strata' <<<"$out"

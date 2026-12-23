@@ -158,7 +158,7 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 | `MODEL_ROUTER_STRATA_SERVE_SH` | `launchers/strata/serve.sh` | launcher used when `engine=strata` |
 | `MODEL_ROUTER_LLAMACPP_IMAGE` |  `ghcr.io/ggml-org/llama.cpp@sha256:d9402242…` | llama.cpp image (b13537), shared by qwen3.8, qwen4 and muse-glimmer |
 | `MODEL_ROUTER_PRISM_IMAGE` | `prism:sm89` | local PrismML fork image for Bonsai |
-| `MODEL_ROUTER_STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.31-cuda13` | Strata engine image |
+| `MODEL_ROUTER_STRATA_IMAGE` | `ghcr.io/niko1221/strata:0.2.40-cuda13` | Strata engine image |
 
 ### Host memory guard and slot cache
 
@@ -215,6 +215,7 @@ The old per-family names (`MODEL_ROUTER_{GGUF,BONSAI,QWEN4}_DIR`) and
 | variable | default | meaning |
 |---|---|---|
 | `MODEL_ROUTER_STRATA_SET` | `prefill=512 vram-reserve-mib=300` | engine `--set` overrides (`name=value`, repeatable); unknown names warn, not refuse |
+| `MODEL_ROUTER_STRATA_VHEAD_BITPLANE` | `0` | `1` keeps the bit-plane LM head; `0` disables it (RTX 4090/sm_89 sampling-corruption workaround, upstream issue #10774) |
 | `MODEL_ROUTER_STRATA_PLE_IO` | `auto` | PLE/n-gram table residency: `auto` (no flag: engine residency policy), `mmap` (page cache, reclaimable), `ram` (mlock the table), `direct` (disk reads). This install sets `mmap` in `environment.d` — see `launchers/strata/README.md` |
 | `MODEL_ROUTER_STRATA_CACHE_MIB` | `ctx/64`, clamped `2048–8192` | RAM conversation-cache budget |
 | `MODEL_ROUTER_STRATA_CACHE_FLOOR_MIB` | `8192` | RAM kept free; the engine refuses to park conversations below it |
@@ -325,7 +326,7 @@ today; inside OpenCode the family is image-only.
 
 `MODEL_ROUTER_INFERENCE_ENGINE` picks the engine for the whole process:
 `llama.cpp` (default) or `strata` (the optional MoE engine,
-`ghcr.io/niko1221/strata:0.2.31-cuda13`). The flag never changes a model id:
+`ghcr.io/niko1221/strata:0.2.40-cuda13`). The flag never changes a model id:
 the catalog keeps `<family>:<variant>:<tier>` and `opencode.jsonc` is untouched.
 An invalid value warns and stays on `llama.cpp`.
 
@@ -337,23 +338,31 @@ the incompatibility per (family, variant) and keeps using the native engine for
 every tier of those weights until the process restarts. OOM/port/timeout
 failures keep their own exit code and are not cached.
 
-Measured 2026-12-09 on the RTX 4090 (GPU idle):
+Measured 2026-12-09 on the RTX 4090 (GPU idle); qwen4 rows re-validated
+2026-12-23 on `0.2.40-cuda13` (2x192k and 2x256k text+vision booted and
+answered 200; the Qwen4 GGUF route runs the q4_lite shape engine 0.1.89):
 
 | model | Strata result |
 |---|---|
 | `qwen4:UD-IQ3_XXS:1x256k` | boots (~42 s); chat, tool call and vision (swap to mmproj, ~48 s) verified |
-| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV, ~51 s boot) |
+| `qwen4:GSQ-RCO-IQ3_XXS:*` | boots; measured up to 2x256k (524,288 total KV; first 0.2.40 boot 54–57 s, fast boot/swap 12–15 s); slot save 501 with parallel=2 |
 | `qwen3.8:IQ3_S-gsq-rco:*` | rejected fast (image does not know this family/variant) → exit 4 → native, 200 |
 | `bonsai-2.5:PTQ1_0-mtp:*` | rejected fast → exit 4 → native `prism` |
 | `muse-glimmer:UD-Q4_K_XL:*` | rejected fast (no projector support) → exit 4 → native `llama.cpp` |
 
-Strata v1 uses the image entrypoint, which exposes no `--slot-save-path`: slot
-save/restore and the prefill admission gate are disabled for `engine=strata`,
-and the slot key includes the engine so a dump can never be shared with
-llama.cpp. Effort maps to Strata's none/low/medium/high (`xhigh`→`high`,
-`medium` kept) and `/v1/messages` carries it in `output_config.effort`. With
-the engine active, `/v1/models` serves the router catalog (Strata itself lists
-only its internal id) and `/health` reports `engine` and `engine_fallback`.
+The Qwen4 route defaults `STRATA_VHEAD_BITPLANE=0` in the launcher on this
+RTX 4090 to avoid upstream issue #10774 (sampled-reply corruption in engine
+0.1.89); the main engine 0.1.91 has the 0.2.39 fix, the q4_lite route does not.
+
+Strata's native slot API works on the fast path for parallel=1 tiers: the
+router saves before stopping and restores after ready, with a slot key that
+includes the engine so dumps can never be shared with llama.cpp. Parallel>1
+tiers answer 501 on save/restore and skip slot persistence (issue #10452); the
+prefill admission gate stays off because `/slots` semantics differ. Effort
+maps to Strata's none/low/medium/high (`xhigh`→`high`, `medium` kept) and
+`/v1/messages` carries it in `output_config.effort`. With the engine active,
+`/v1/models` serves the router catalog (Strata itself lists only its internal
+id) and `/health` reports `engine` and `engine_fallback`.
 
 Bonsai uses the local `prism:sm89` image built from the PrismML
 fork; rebuild it with `docker build -f launchers/prism/Dockerfile -t

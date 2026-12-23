@@ -24,13 +24,20 @@
 # (the router rewrites the upstream `model` field to Strata's internal id).
 #
 # Engine-specific behaviour (measured 2026-12-09 on the RTX 4090, Strata
-# 0.2.29-cuda13):
+# 0.2.29-cuda13; pin now 0.2.40-cuda13: main engine 0.1.91, Qwen4 q4_lite
+# shape engine 0.1.89):
 #   * CONTEXT is the TOTAL pool (window x slots) and PARALLEL is the slot count.
 #     Strata runs one request at a time; parallel tiers still expose N slots.
 #   * `prefill=512 vram-reserve-mib=300` is required: the defaults (4096/512)
 #     fail on a 1x256k boot with "GEMM scratch does not fit".
 #   * Strata plans its own memory. The VRAM gate is advisory (warn by default);
 #     the request has to run on an otherwise idle card.
+#   * Qwen4 engine: the GGUF route still uses `component:strata-q4-lite` and
+#     boots the `strata` binary from shapes/q4_lite/engine (0.1.89 in 0.2.40,
+#     not the main 0.1.91 engine). The image id changed since 0.2.31, so the
+#     first 0.2.40 boot of each tier goes through the entrypoint, refreshes
+#     the config preserving user_args and re-prepares from local files (no
+#     download, one-time); later boots use the fast path.
 #   * Fast boot: the image entrypoint runs `strata launch`, which re-checks
 #     and re-prepares the tier on every start (48-62 s measured). Once the
 #     tier has a run config (state/strata/launch/mr-<profile>.json) and its
@@ -44,7 +51,8 @@
 #     points at /data/Strata-data/slots, the router's dump dir for
 #     engine=strata. It only works at parallel=1: parallel>1 answers 501
 #     (batch requests do not hold the FIFO and share the engine's control
-#     lines). --slot-key names the dump (engine+image+geometry).
+#     lines; still true in 0.2.40, issue #10452). --slot-key names the dump
+#     (engine+image+geometry).
 #
 # Exit codes: 0 ok, 1 usage, 2 missing image/model/encoder,
 #             3 VRAM well below the measured boot need (strict mode only),
@@ -58,10 +66,15 @@ export LC_ALL=C LC_NUMERIC=C
 : "${MODEL_ROUTER_STRATA_DATA_DIR:=${MODEL_ROUTER_DATA_DIR:-${MODEL_ROUTER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/model-router}/data}/strata}"
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-docker_image="${MODEL_ROUTER_STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.31-cuda13}"
+docker_image="${MODEL_ROUTER_STRATA_IMAGE:-ghcr.io/niko1221/strata:0.2.40-cuda13}"
 # Measured boot settings. prefill=512 keeps the GEMM scratch small enough for a
 # 1x256k slot; 300 MiB is the reserve the engine keeps for itself.
 strata_set="${MODEL_ROUTER_STRATA_SET:-prefill=512 vram-reserve-mib=300}"
+# RTX 4090 (sm_89) workaround: the default bit-plane LM head in engine 0.1.89
+# corrupts sampled replies with token repetition after graph/VRAM transitions
+# (Strata issue #10774, fixed in 0.2.39 only for the main engine 0.1.91). The
+# Qwen4 GGUF route still runs the q4_lite engine 0.1.89; 0 disables the head.
+vhead_bitplane="${MODEL_ROUTER_STRATA_VHEAD_BITPLANE:-0}"
 # The card is otherwise idle. Below this the boot usually dies in prefill; the
 # gate warns (the engine may still fit a smaller geometry).
 min_free_mib="${MODEL_ROUTER_STRATA_MIN_FREE_MIB:-16000}"
@@ -95,13 +108,15 @@ usage: $(basename -- "$0") [--profile <family>:<variant>:<tier>]
   --list         list variants/files for the selected family and exit 0
 
 Env:
-  MODEL_ROUTER_STRATA_IMAGE   image ref (default: ghcr.io/niko1221/strata:0.2.31-cuda13)
+  MODEL_ROUTER_STRATA_IMAGE   image ref (default: ghcr.io/niko1221/strata:0.2.40-cuda13)
   MODEL_ROUTER_STRATA_DATA_DIR  Strata data root (default:
                  \$MODEL_ROUTER_DATA_DIR/strata, falling back to
                  \$MODEL_ROUTER_DIR/data/strata). The API key persists in
                  <data>/api-key (0600).
   MODEL_ROUTER_MODELS_DIR     base model dir (default: \$MODEL_ROUTER_DIR/models)
   MODEL_ROUTER_STRATA_SET     engine --set overrides (default: prefill=512 vram-reserve-mib=300)
+  MODEL_ROUTER_STRATA_VHEAD_BITPLANE  1 to keep the bit-plane LM head; 0 (default)
+                 disables it (RTX 4090 sampling-corruption workaround, issue #10774)
   MODEL_ROUTER_STRATA_PLE_IO  PLE/n-gram table residency: auto (default; no
                  flag, the engine's residency policy decides), mmap (page
                  cache, reclaimable, lets conversations park), ram (engine
@@ -498,6 +513,7 @@ if [[ "$boot_mode" == "fast" ]]; then
     --cidfile "$cid_file"
     -p "127.0.0.1:${port}:${port}"
     -e STRATA_NO_ACQUIRE=1 -e PYTHONUNBUFFERED=1 -e STRATA_API_KEY="$api_key"
+    -e STRATA_VHEAD_BITPLANE="$vhead_bitplane"
     -v "$stage_dir:/model:ro,z"
     -v "$variant_dir:/src:ro,z"
     -v "$strata_data:/data:z"
@@ -523,6 +539,7 @@ else
     -e CONTEXT="$ctx_total" -e PARALLEL="$slots" -e KV=q4_0
     -e VISION="$mmproj_mode" -e DRAFTING=off -e STRATA_SET="$strata_set"
     -e API_KEY="$api_key" -e PORT="$port" -e TUNE=skip -e PRESET="$preset"
+    -e STRATA_VHEAD_BITPLANE="$vhead_bitplane"
     # No weight download: the stage has local files only.
     -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1
     -v "$stage_dir:/model:ro,z"

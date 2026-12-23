@@ -71,8 +71,10 @@ public static class Profiles
     public const string DefaultPrismImage = "prism:sm89";
     // Strata (optional engine, MODEL_ROUTER_INFERENCE_ENGINE=strata). Pinned by
     // tag because the image is the engine build itself; rollback is the same
-    // tag field on MODEL_ROUTER_STRATA_IMAGE.
-    public const string DefaultStrataImage = "ghcr.io/niko1221/strata:0.2.31-cuda13";
+    // tag field on MODEL_ROUTER_STRATA_IMAGE. 0.2.40 ships main engine 0.1.91
+    // and the q4_lite shape engine 0.1.89; the Qwen4 GGUF route still uses
+    // component:strata-q4-lite (q4_lite 0.1.89), not the main engine.
+    public const string DefaultStrataImage = "ghcr.io/niko1221/strata:0.2.40-cuda13";
 
     // The model id's family alias, or null when the id is not catalogued.
     public static string? Family(string? profile) =>
